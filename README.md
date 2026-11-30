@@ -237,7 +237,31 @@ The git history has one commit per step (`git log --oneline`).
 
 ### Human review and assistance
 
-<!-- To be written by the author. -->
+I worked with two AI tools and want to be explicit about who did what.
+
+- **Coding agent (Claude Code)** wrote all the code, tests and most of NOTES.md, in
+  the blocks above, stopping for my review after each one.
+- **A second Claude chat** (claude.ai) acted as my reviewer and advisor. Before the
+  coding session it helped me analyse the task and draft SPEC.md and CLAUDE.md. During
+  the session I pasted each agent report into it; it checked claims against the XML and
+  the Informatica documentation, and drafted most of the prompts, which I reviewed,
+  edited where needed and sent. The prompts in docs/agent_prompts.md are the versions I
+  actually sent.
+
+Review points that changed the result:
+- **Scope.** I reduced the original spec to tiers, and stopped before Tier 3 because
+  stateful variable ports need a decision about row order, not more code.
+- **Operator precedence.** The PowerCenter 10.5 Transformation Language Reference
+  showed `||` and NOT placed wrongly; fixed with a failing test first.
+- **Joiner and Aggregator.** The agent planned both from memory (docs.informatica.com
+  returned 403). Before approving them, I checked the join types, NULL keys, NULLs in
+  aggregates and the "last row" rule against the documentation. One fixture expectation
+  that I wrote myself, "NULL group keys form one group", turned out to be wrong for
+  Informatica; it became a generated not_null test instead.
+- **Exit code and report.** I rejected two of the agent's own decisions: exit code 0
+  with failed models, and reporting only the nearest blocker.
+- **Faithful conversion.** I decided to reproduce the XML as it is, including the
+  swapped columns, instead of "fixing" it.
 
 ## Prompts
 
