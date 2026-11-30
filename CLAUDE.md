@@ -93,9 +93,10 @@ at runtime.
 
 ## Commands
 
-- Environment: `py -3.13 -m venv .venv` then `.venv/Scripts/pip install -r requirements.txt`.
-  Do not use any other dbt installation on the machine.
-- Tests: `.venv/Scripts/python -m pytest`
+- Environment: `python -m venv .venv` (Python 3.13 used), activate it
+  (`.venv\Scripts\activate` on Windows, `source .venv/bin/activate` elsewhere), then
+  `pip install -r requirements.txt`. Do not use any other dbt installation on the machine.
+- Tests: `python -m pytest`
 - Reference build: see `NOTES.md` (jaffle-shop on DuckDB, profile in `reference/`).
 - Convert: `python -m converter FLOWLINE_DEMO_JAFFLESHOP.xml --out out/`
 - End-to-end: build `out/` with dbt against the jaffle-shop DuckDB file in schema

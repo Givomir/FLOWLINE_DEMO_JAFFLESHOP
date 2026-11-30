@@ -77,15 +77,20 @@ Versions (pinned in `requirements.txt`): dbt-core 1.12.7, dbt-duckdb 1.11.1,
 duckdb 2.0.1, pytest 9.2.0, on Python 3.13.
 
 Reference: `dbt-labs/jaffle-shop` at commit `5beb145`, cloned next to this project in
-`../jaffle-shop`. Build (Git Bash, from this project's root):
+`../jaffle-shop`. Build from this project's root, with the venv activated (the profile's
+DuckDB path `reference/jaffle_shop.duckdb` is relative to the current directory;
+`JAFFLE_DUCKDB` overrides it):
 
 ```
-export JAFFLE_DUCKDB="$(pwd -W)/reference/jaffle_shop.duckdb"
-OPTS="--project-dir ../jaffle-shop --profiles-dir reference --no-version-check"
-.venv/Scripts/dbt deps $OPTS
-.venv/Scripts/dbt seed --full-refresh --vars "load_source_data: true" $OPTS
-.venv/Scripts/dbt build $OPTS        # PASS=43, NO-OP=3 (saved queries), ERROR=0
+dbt deps  --project-dir ../jaffle-shop --profiles-dir reference --no-version-check
+dbt seed  --project-dir ../jaffle-shop --profiles-dir reference --no-version-check --full-refresh --vars "load_source_data: true"
+dbt build --project-dir ../jaffle-shop --profiles-dir reference --no-version-check   # PASS=43, NO-OP=3, ERROR=0
 ```
+
+(First version: the profile required `JAFFLE_DUCKDB` as an absolute path and the
+commands used Git Bash's `pwd -W`, which only works on Windows. Changed during the final
+review after checking that dbt-duckdb resolves a relative path against the current
+directory.)
 
 Raw column types in DuckDB (they differ from the XML source definitions, which is why
 the Source Qualifier casts to the XML types):
@@ -378,3 +383,18 @@ Decisions:
   (`NOT ISNULL(...)`) was not affected.
 - (Claude, step 4) Stated "Informatica raises a row error" on division by zero without
   a source. Now marked unverified.
+- (Claude, Joiner) Two new Joiner tests passed before the Joiner existed, so they could
+  not fail. The operand-order test compared two models that both failed with the same
+  error SQL; an error-message check matched the substring "port" inside "supported".
+  Found by listing which tests passed before implementing; both tightened (the first now
+  asserts the models did not fail, the second matches "plain port names").
+- (Claude, smaller test slips, all caught before commit) A garbled assertion in
+  `test_translate.py` (fixed before the first run); a filler test in `test_emitter.py`
+  that tested nothing (removed); the anti-hard-coding test asserted that `raw_customers`
+  is absent from the variant SQL although the unrenamed Source Qualifier instance
+  `SQ_RAW_CUSTOMERS` legitimately produces that CTE name (now checks the `source()`
+  call); the Joiner fixture helper sorted rows containing NULLs with `sorted()`, which
+  raises in Python (now sorts by `repr`).
+- (Claude, step 8) In the chat I first read core `supplies` as a failed model; it had
+  converted and was only skipped by dbt because its upstream `stg_supplies` failed.
+  Found by compiling it on its own, which succeeded.

@@ -1,9 +1,10 @@
 # Profile for building the dbt-labs/jaffle-shop reference project on DuckDB.
-# JAFFLE_DUCKDB must be an absolute path to the DuckDB file to create or use.
+# Run dbt from this repository's root: the relative path resolves against the current
+# directory. Set JAFFLE_DUCKDB to use another file.
 default:
   target: dev
   outputs:
     dev:
       type: duckdb
-      path: "{{ env_var('JAFFLE_DUCKDB') }}"
+      path: "{{ env_var('JAFFLE_DUCKDB', 'reference/jaffle_shop.duckdb') }}"
       threads: 4
