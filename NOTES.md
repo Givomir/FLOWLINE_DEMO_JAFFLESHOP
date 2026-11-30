@@ -117,6 +117,22 @@ Throwaway dbt project with three models: `a_ok`, `b_fail` (raises), `c_downstrea
 
 So the guard is required.
 
+## Step 1: parser (2026-11-30)
+
+- The parser reads; it does not interpret. Malformed input (not exactly one folder, an
+  instance without a definition, a connector to an unknown instance or field, a repeated
+  table attribute or definition name, a non-integer precision) raises `ParseError` and
+  stops the run. This is different from an *unsupported construct* in valid XML, which
+  is reported per model later.
+- Sources are keyed by (database, name): a `SOURCE` instance always carries `DBDNAME`
+  in the sample, and two databases can hold tables with the same name. Targets are keyed
+  by name (target instances have no `DBDNAME`).
+- Empty `EXPRESSION` and `DEFAULTVALUE` become `None`; everything else is kept verbatim,
+  including CR/LF inside expressions.
+- Not parsed yet, on purpose (later tiers): `GROUP`, `REF_FIELD`, `EXPRESSIONTYPE`,
+  `FIELDDEPENDENCY`, `MAPPINGVARIABLE`, folder-level reusable transformations. An
+  instance of a reusable transformation currently fails with "not defined".
+
 ## Risks (for the README)
 
 - Master/detail direction in outer joins; NULL keys in joins.

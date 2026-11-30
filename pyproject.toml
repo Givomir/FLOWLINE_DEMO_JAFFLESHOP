@@ -1,0 +1,9 @@
+[project]
+name = "pwc-to-dbt-converter"
+version = "0.1.0"
+description = "Deterministic Informatica PowerCenter mapping XML to dbt converter"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
