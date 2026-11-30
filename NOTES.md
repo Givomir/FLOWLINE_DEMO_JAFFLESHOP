@@ -275,6 +275,31 @@ So the guard is required.
 - Checked that the test can fail: swapping two target connectors in the variant (a
   logic change, not a rename) makes it fail.
 
+## Step 8: end-to-end comparison (2026-11-30)
+
+`tests/test_end_to_end.py` (marker `e2e`, skipped without the reference DuckDB) converts
+the sample, runs `dbt build` into schema `converted` of the reference database, and
+compares with the reference models in `main` by row counts and `EXCEPT ALL` in both
+directions. Column maps and known differences live in the test.
+
+| Model | Rows ours / reference | Result | Known differences (asserted) |
+|---|---|---|---|
+| stg_customers | 935 / 935 | exact match | none |
+| stg_order_items | 90,900 / 90,900 | exact match | none (the generated `not_null` test on `order_id` passes) |
+| stg_orders | 61,948 / 61,948 | ids, customer, location, day equal (`ordered_at_day` = reference `ordered_at`) | cents and dollar columns swapped by the XML connectors; `tax_paid_cents` holds dollars cast to NUMBER(15,0), so 0.42 → 0 (61,296 rows lose cents) |
+| stg_products | 10 / 10 | id, name, type, description equal | price columns swapped (`product_price` holds cents); flags are 1/0 instead of booleans |
+| products (core) | 10 / 10 | as stg_products | as stg_products (both models are a copy of stg_products) |
+| supplies (core) | not built | not comparable | converts, but dbt skips it because its upstream `stg_supplies` fails (Joiner, Tier 2) |
+| 10 failed models | — | converter error | each raises `converter: model <name>: ...` when compiled on its own; in `dbt build` 3 report it directly (stg_locations, stg_supplies, customers), 7 are skipped because an upstream failed |
+
+- Every known difference is checked twice: the reference expression that reproduces our
+  column must give 0 rows either way, and a naive same-name comparison must differ (so
+  the difference is real, not vacuous).
+- dbt skips a model whose upstream failed, so it never compiles it. To show that every
+  failed model raises the converter error, the test compiles each one on its own with
+  dbt's in-process runner and one parsed manifest, in a child process (dbt's thread
+  pools printed a harmless `WinError 6` traceback at interpreter exit on Windows).
+
 ## Risks (for the README)
 
 - Master/detail direction in outer joins; NULL keys in joins.
