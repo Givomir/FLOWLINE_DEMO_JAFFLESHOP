@@ -200,6 +200,45 @@ So the guard is required.
 - All 45 expressions in the staging mapping translate. In the marts only aggregates
   (Tier 2) and DATE_DIFF (Tier 3) fail.
 
+## Step 5: transforms (2026-11-30)
+
+- One model per target instance; one CTE per instance on its path, named after the
+  instance; columns are lower-case port names. Identifiers are quoted only when DuckDB
+  reserves them (categories `reserved` and `type_function`; a test keeps the list in
+  sync with `duckdb_keywords()`).
+- **Column-level failure scope.** Columns are demanded backwards from the connected
+  target columns. Each instance is translated only for the demanded ports, so an
+  unsupported construct is an error only when it is on the path of a connected column
+  (then the model fails); an unused unsupported port or variable port is a warning.
+  The walk stops at the first unsupported instance on a path, so a model reports the
+  blocking construct nearest to the target, not every one behind it.
+- **Distinct widens the demand.** `Select Distinct` on a Source Qualifier and
+  `Distinct` on a Sorter apply to every port the instance carries, so all connected
+  ports are kept in that CTE even when this target needs fewer; otherwise the row set
+  would depend on which target is being built.
+- **Source Qualifier** reads its single associated source (via `source()` or `ref()`)
+  and casts each column to the XML source type. SQL override, user-defined join,
+  source filter and SQ pre/post SQL are unsupported (all empty in the sample).
+- **Expression, Filter, Sorter** must read from exactly one upstream instance in Tier 1.
+  An Expression input/output port with its own expression, an output port without an
+  expression, or a reference to an output port is unsupported. An empty Filter
+  condition means no `where`.
+- **Defaults.** Input-side `ERROR(...)` default: warning, rows kept, and a `not_null`
+  test on every target column that carries the value unchanged (traced forward through
+  pass-through ports); if none does, a warning says no test was generated. Any other
+  non-NULL input default (it replaces NULL inputs) is unsupported. Output-port defaults
+  other than `ERROR(...)` apply only on transformation errors: one warning per
+  transformation, not translated.
+- **Final select:** every target column in definition order, cast to the target type;
+  an unconnected column is `cast(null as <type>)` with a warning; a lossy cast is a
+  warning. Columns from several instances, no connected column, or a table written by
+  several target instances fail the model.
+- **Failed model:** header, `-- ERROR` lines, `-- depends_on:` lines for the tables it
+  reads (keeps the dbt DAG), the guarded `raise_compiler_error`, then `select 1`.
+- On the sample: the four Tier 1 staging models convert; `stg_supplies` (Joiner) and
+  `stg_locations` (Union) fail as expected; core `products` and `supplies` already
+  convert; every other mart fails on a Tier 2/3 construct.
+
 ## Risks (for the README)
 
 - Master/detail direction in outer joins; NULL keys in joins.

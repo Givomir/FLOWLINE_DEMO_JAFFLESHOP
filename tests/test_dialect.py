@@ -2,7 +2,7 @@
 
 import pytest
 
-from converter.dialect import cast, date_format, lossy_cast, sql_type
+from converter.dialect import RESERVED, cast, date_format, ident, lossy_cast, sql_type
 from converter.model import Field, Port
 from converter.report import Unsupported
 
@@ -77,3 +77,19 @@ def test_date_format(fmt, expected):
 def test_unknown_date_format_tokens_raise(fmt):
     with pytest.raises(Unsupported):
         date_format(fmt)
+
+
+def test_identifiers_are_lower_case_and_quoted_only_when_reserved():
+    assert ident("CUSTOMER_ID") == "customer_id"
+    assert ident("ORDER") == '"order"'
+    assert ident("Left") == '"left"'
+    assert ident("NAME") == "name"
+
+
+def test_reserved_words_match_duckdb():
+    import duckdb
+
+    rows = duckdb.connect().sql(
+        "select keyword_name from duckdb_keywords() where keyword_category in ('reserved', 'type_function')"
+    ).fetchall()
+    assert RESERVED == {name for (name,) in rows}

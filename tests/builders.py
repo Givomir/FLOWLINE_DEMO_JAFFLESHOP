@@ -4,15 +4,17 @@ from converter.model import Connector, Field, Folder, Instance, Mapping, Port, T
 
 
 def table(name, *fields, owner=None, db=None):
-    return TableDef(name, owner, db, tuple(Field(f, "varchar2", 10, 0) for f in fields))
+    """Fields are names (varchar2(10)) or (name, datatype, precision, scale) tuples."""
+    built = tuple(Field(f, "varchar2", 10, 0) if isinstance(f, str) else Field(*f) for f in fields)
+    return TableDef(name, owner, db, built)
 
 
 def transformation(name, type_, *ports, **attributes):
     return Transformation(name, type_, tuple(ports), dict(attributes))
 
 
-def port(name, port_type="INPUT/OUTPUT", datatype="string", expression=None, default=None):
-    return Port(name, port_type, datatype, 10, 0, expression, default)
+def port(name, port_type="INPUT/OUTPUT", datatype="string", expression=None, default=None, precision=10, scale=0):
+    return Port(name, port_type, datatype, precision, scale, expression, default)
 
 
 def source_instance(name, table_name, db="DB"):
@@ -23,8 +25,8 @@ def target_instance(name, table_name):
     return Instance(name, "TARGET", table_name, "Target Definition", None, (), {})
 
 
-def instance(name, transformation_name=None, type_="Expression"):
-    return Instance(name, "TRANSFORMATION", transformation_name or name, type_, None, (), {})
+def instance(name, transformation_name=None, type_="Expression", sources=()):
+    return Instance(name, "TRANSFORMATION", transformation_name or name, type_, None, tuple(sources), {})
 
 
 def connect(source: str, target: str) -> Connector:
