@@ -261,6 +261,20 @@ So the guard is required.
 - `dbt parse` on the generated sample project succeeds (all 16 models, including the
   failure models' guarded Jinja). The end-to-end build and comparison are not run yet.
 
+## Step 7: anti-hard-coding test (2026-11-30)
+
+- `tests/test_anti_hardcoding.py` edits a copy of the sample with ElementTree (not text
+  replacement): renames a source table and its instance, a target table that the marts
+  also read, a source column and a target column (definitions and connectors), Source
+  Qualifier / Expression / Sorter ports (connectors and expression references), an
+  Expression instance (so instance name != transformation name), and shuffles the
+  instance, connector and transformation order of every mapping.
+- Both versions are converted; each Tier 1 staging model is run in an in-memory DuckDB
+  on the same synthetic rows (same values by column position, some NULLs, strings that
+  make the `IIF` conditions true sometimes); the row multisets must be equal.
+- Checked that the test can fail: swapping two target connectors in the variant (a
+  logic change, not a rename) makes it fail.
+
 ## Risks (for the README)
 
 - Master/detail direction in outer joins; NULL keys in joins.
