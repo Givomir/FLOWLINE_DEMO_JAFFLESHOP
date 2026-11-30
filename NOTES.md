@@ -145,6 +145,21 @@ So the guard is required.
   `Unresolved` with an error in the report, and the models reading it will fail loudly.
   The target's owner is not in the XML (only inside `Pre SQL` text), so it is not used.
 
+## Step 3: expression parser (2026-11-30)
+
+- Tokenizer (one regex) plus recursive-descent parser into frozen dataclasses. The
+  parser only checks syntax; the translator decides which functions exist.
+- Precedence, lowest first: OR, AND, NOT, `= <> != ^=`, `< <= > >=`, `+ - ||`,
+  `* / %`, unary `+ -`. **Unverified:** that `||` shares the level of `+ -` and that
+  equality binds looser than `< >`. Neither matters for the sample (no `||`, no mixed
+  comparisons); check the Transformation Language Reference, "Operator precedence".
+- `!=` and `^=` are normalised to `<>`. Function names and AND/OR/NOT/NULL are
+  case-insensitive. `--` and `//` start comments. `$$NAME` is a parameter node.
+- No escape for a quote inside a string literal (`''` lexes as two strings and fails
+  loudly). Informatica's own escaping was not checked; not used in the sample.
+- No exponent notation in numbers (`1e5` fails loudly).
+- All 200 expressions and conditions in the sample parse.
+
 ## Risks (for the README)
 
 - Master/detail direction in outer joins; NULL keys in joins.
@@ -164,3 +179,8 @@ So the guard is required.
 - (Claude, analysis) Tried to check DuckDB semantics with an existing venv that had no
   `duckdb`; the checks were deferred instead of assumed.
 - (Claude, step 0) duckdb 2.0 removed `fetchone()` on relations; use `fetchall()`.
+- (Claude, step 3) The "red" check before implementing used `git stash`, which ignores
+  untracked files, so it ran against the new module. Redone by moving the module aside.
+- (Claude, step 3) Two test bugs found on the first run: `pytest.raises(match="expected ')'")`
+  is an invalid regex (fixed with `re.escape`), and the sample has exactly 200
+  expressions, not more than 200.
