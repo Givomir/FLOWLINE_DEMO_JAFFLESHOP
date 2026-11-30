@@ -48,7 +48,7 @@ def test_report_lists_every_model_with_its_status_and_issues(tmp_path):
     report = (out / "conversion_report.md").read_text()
     assert "Source: sample.xml, folder F." in report
     assert "| tgt_t | m | TGT_T | FAILED | 1 | 1 |" in report
-    assert "- ERROR `EXP_X`:" in report
+    assert "- ERROR `EXP_X.AMT_IN`:" in report
     assert "- WARNING `EXP_X.ID`:" in report
 
 

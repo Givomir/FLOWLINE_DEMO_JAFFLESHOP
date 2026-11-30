@@ -14,7 +14,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 from converter.dialect import cast, ident, lossy_cast, sql_type
-from converter.expressions import parse_expression
+from converter.expressions import Binary, Call, Name, Unary, parse_expression
 from converter.graph import Graph
 from converter.model import Folder, Instance, Mapping, Port, Transformation
 from converter.references import Ref, Source, TableRef, resolve_tables
@@ -112,14 +112,10 @@ def _convert_target(ctx: _Context, inst: Instance, writers: Counter) -> Model:
         node = ctx.mapping.instances[name_]
         if not demand[name_] or node.type == "SOURCE":
             continue
-        try:
-            inputs = _plan(ctx, node, demand[name_])
-        except Unsupported as e:
-            ctx.error(name_, str(e))
-            continue
-        for port in inputs:
+        for port in _plan(ctx, node, demand[name_]):
             c = ctx.graph.incoming(name_, port)
-            demand[c.from_instance].add(c.from_field)
+            if c is not None:
+                demand[c.from_instance].add(c.from_field)
 
     select = [] if _has_errors(ctx) else _final_select(ctx, inst, table, upstream[0])
     not_null = _not_null_columns(ctx, inst)
@@ -135,27 +131,36 @@ def _has_errors(ctx: _Context) -> bool:
 
 
 def _plan(ctx: _Context, inst: Instance, demanded: set[str]) -> set[str]:
-    """Write the instance's CTE for the demanded ports; return the input ports it reads."""
+    """Write the instance's CTE for the demanded ports; return the input ports it reads.
+
+    Unsupported constructs are recorded as errors and the walk goes on upstream, so
+    every unsupported construct on the path is reported. When the whole instance is
+    unsupported, all its connected inputs count as on the path (they shape its rows).
+    """
     definition = ctx.folder.definition(ctx.mapping, inst.name)
     kind = definition.type
-    if kind == "Source Qualifier":
-        return _source_qualifier(ctx, inst, definition, demanded)
-    if kind in ("Expression", "Filter", "Sorter"):
-        upstream = ctx.graph.predecessors(inst.name)
-        if len(upstream) != 1:
-            raise Unsupported(f"{kind} reads from several instances ({', '.join(upstream)}); not supported in Tier 1")
-        handler = {"Expression": _expression, "Filter": _filter, "Sorter": _sorter}[kind]
-        lines, inputs, distinct, where = handler(ctx, inst, definition, demanded)
-        for p in definition.ports:
-            if p.name in inputs:
-                _check_input_default(ctx, inst, p)
-        ctx.ctes[inst.name] = _select_block(lines, f"from {ident(upstream[0])}", distinct, where)
-        return inputs
-    tier = _TIERS.get(kind)
-    plan = f" yet (Tier {tier})" if tier else ""
-    module = definition.attributes.get("Module Identifier")
-    label = f"{kind} ({module})" if module else kind
-    raise Unsupported(f"{label} transformation is not supported{plan}")
+    try:
+        if kind == "Source Qualifier":
+            return _source_qualifier(ctx, inst, definition, demanded)
+        if kind in ("Expression", "Filter", "Sorter"):
+            upstream = ctx.graph.predecessors(inst.name)
+            if len(upstream) != 1:
+                raise Unsupported(f"{kind} reads from several instances ({', '.join(upstream)}); not supported in Tier 1")
+            handler = {"Expression": _expression, "Filter": _filter, "Sorter": _sorter}[kind]
+            lines, inputs, distinct, where = handler(ctx, inst, definition, demanded)
+            for p in definition.ports:
+                if p.name in inputs:
+                    _check_input_default(ctx, inst, p)
+            ctx.ctes[inst.name] = _select_block(lines, f"from {ident(upstream[0])}", distinct, where)
+            return inputs
+        tier = _TIERS.get(kind)
+        plan = f" yet (Tier {tier})" if tier else ""
+        module = definition.attributes.get("Module Identifier")
+        label = f"{kind} ({module})" if module else kind
+        raise Unsupported(f"{label} transformation is not supported{plan}")
+    except Unsupported as e:
+        ctx.error(inst.name, str(e))
+        return {p.name for p in definition.ports if ctx.graph.incoming(inst.name, p.name)}
 
 
 def _source_qualifier(ctx: _Context, inst: Instance, t: Transformation, demanded: set[str]) -> set[str]:
@@ -190,22 +195,24 @@ def _expression(ctx, inst, t: Transformation, demanded):
     for p in t.ports:
         if p.name not in demanded:
             continue
-        if p.port_type == "INPUT/OUTPUT":
-            if p.expression not in (None, p.name):
-                raise Unsupported(f"input/output port {p.name} has an expression")
-            used.add(p.name)
-            sql = ctx.column(inst.name, p.name)
-        elif p.port_type == "OUTPUT":
-            if not p.expression:
-                raise Unsupported(f"output port {p.name} has no expression")
-            try:
+        try:
+            if p.port_type == "INPUT/OUTPUT":
+                if p.expression not in (None, p.name):
+                    raise Unsupported(f"input/output port {p.name} has an expression")
+                sql = ctx.column(inst.name, p.name)
+                used.add(p.name)
+            elif p.port_type == "OUTPUT":
+                if not p.expression:
+                    raise Unsupported(f"output port {p.name} has no expression")
                 sql, _ = value_sql(parse_expression(p.expression), _resolver(ctx, inst, t, used))
-            except Unsupported as e:
-                raise Unsupported(f"port {p.name}: {e}") from None
-            if p.default_value and not p.default_value.upper().startswith("ERROR("):
-                error_defaults.append(f"{p.name}={p.default_value}")
-        else:
-            raise Unsupported(f"port {p.name} ({p.port_type}) cannot feed a target")
+                if p.default_value and not p.default_value.upper().startswith("ERROR("):
+                    error_defaults.append(f"{p.name}={p.default_value}")
+            else:
+                raise Unsupported(f"port {p.name} ({p.port_type}) cannot feed a target")
+        except Unsupported as e:
+            ctx.error(f"{inst.name}.{p.name}", str(e))
+            used |= _referenced_inputs(ctx, inst, t, p)
+            continue
         lines.append(f"{sql} as {ident(p.name)}")
     if error_defaults:
         ctx.warn(inst.name, "output default values apply only on transformation errors and are not translated: "
@@ -226,7 +233,13 @@ def _expression(ctx, inst, t: Transformation, demanded):
 def _filter(ctx, inst, t: Transformation, demanded):
     used = set(demanded)
     text = t.attributes.get("Filter Condition", "").strip()
-    where = condition_sql(parse_expression(text), _resolver(ctx, inst, t, used)) if text else None
+    where = None
+    if text:
+        try:
+            where = condition_sql(parse_expression(text), _resolver(ctx, inst, t, used))
+        except Unsupported as e:
+            ctx.error(inst.name, f"filter condition: {e}")
+            used |= _referenced_inputs(ctx, inst, t, Port("condition", "OUTPUT", "", 0, 0, text, None))
     lines = [f"{ctx.column(inst.name, p.name)} as {ident(p.name)}" for p in t.ports if p.name in demanded]
     return lines, used, False, where
 
@@ -268,7 +281,46 @@ def _check_input_default(ctx: _Context, inst: Instance, p: Port) -> None:
                  "rows are kept and a not_null test is generated where the value reaches the target")
         ctx.not_null_candidates.append((inst.name, p.name))
         return
-    raise Unsupported(f"port {p.name}: default value {value} replaces NULL inputs; not supported")
+    ctx.error(f"{inst.name}.{p.name}", f"default value {value} replaces NULL inputs; not supported")
+
+
+def _referenced_inputs(ctx: _Context, inst: Instance, t: Transformation, start: Port) -> set[str]:
+    """Connected input ports that `start` reads, directly or through variable ports.
+
+    Used to keep walking upstream after an error. If an expression cannot be parsed,
+    every connected input counts.
+    """
+    ports = {p.name.upper(): p for p in t.ports}
+    connected = {p.name for p in t.ports if ctx.graph.incoming(inst.name, p.name)}
+    found: set[str] = set()
+    seen: set[str] = set()
+    stack = [start]
+    while stack:
+        p = stack.pop()
+        if p.name in seen:
+            continue
+        seen.add(p.name)
+        if "INPUT" in p.port_type.split("/"):
+            found.add(p.name)
+            continue
+        try:
+            names = _names(parse_expression(p.expression or ""))
+        except Unsupported:
+            return connected
+        stack += [ports[n.upper()] for n in names if n.upper() in ports]
+    return found & connected
+
+
+def _names(node) -> set[str]:
+    if isinstance(node, Name):
+        return {node.name}
+    if isinstance(node, Unary):
+        return _names(node.operand)
+    if isinstance(node, Binary):
+        return _names(node.left) | _names(node.right)
+    if isinstance(node, Call):
+        return set().union(*(_names(a) for a in node.args)) if node.args else set()
+    return set()
 
 
 def _final_select(ctx: _Context, inst: Instance, table, upstream: str) -> list[str]:

@@ -1,4 +1,8 @@
-"""Command line: python -m converter <export.xml> --out <dir>."""
+"""Command line: python -m converter <export.xml> --out <dir> [--allow-unsupported].
+
+Exit codes: 0 all models converted (or --allow-unsupported); 1 some models could not be
+converted; 2 malformed XML, invalid mapping graph or unsafe output directory.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +21,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m converter", description=__doc__)
     parser.add_argument("xml", type=Path, help="PowerCenter repository export (one folder)")
     parser.add_argument("--out", type=Path, required=True, help="output directory for the dbt project")
+    parser.add_argument(
+        "--allow-unsupported", action="store_true",
+        help="exit 0 even when some models could not be converted (default: exit 1)",
+    )
     args = parser.parse_args(argv)
     try:
         folder = parse_file(args.xml)
@@ -28,4 +36,4 @@ def main(argv: list[str] | None = None) -> int:
     failed = sum(m.failed for m in models)
     print(f"Wrote {len(models)} models to {args.out} ({len(models) - failed} converted, {failed} failed).")
     print(f"Report: {args.out / 'conversion_report.md'}")
-    return 0
+    return 1 if failed and not args.allow_unsupported else 0

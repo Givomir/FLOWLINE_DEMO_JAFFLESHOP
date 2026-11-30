@@ -14,7 +14,7 @@ GUARD = "{% if execute %}{{ exceptions.raise_compiler_error("
 
 def test_converts_the_sample(tmp_path, capsys):
     out = tmp_path / "out"
-    assert main([str(SAMPLE), "--out", str(out)]) == 0
+    assert main([str(SAMPLE), "--out", str(out), "--allow-unsupported"]) == 0
     staging = out / "models" / "m_fl_js_staging_full"
     assert sorted(p.stem for p in staging.glob("*.sql")) == sorted(
         TIER1_STAGING + ["stg_locations", "stg_supplies"]
@@ -31,6 +31,18 @@ def test_converts_the_sample(tmp_path, capsys):
     assert "16 models" in printed
 
 
+def test_unsupported_models_make_the_exit_code_1_by_default(tmp_path, capsys):
+    assert main([str(SAMPLE), "--out", str(tmp_path / "out")]) == 1
+    assert "10 failed" in capsys.readouterr().out
+
+
+def test_unsafe_output_directory_exits_with_2(tmp_path, capsys):
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "keep.txt").write_text("mine")
+    assert main([str(SAMPLE), "--out", str(tmp_path / "out")]) == 2
+    assert "not empty" in capsys.readouterr().err
+
+
 def test_invalid_xml_exits_with_an_error(tmp_path, capsys):
     bad = tmp_path / "bad.xml"
     bad.write_text("<POWERMART><REPOSITORY></REPOSITORY></POWERMART>")
@@ -43,5 +55,5 @@ def test_runs_as_a_module(tmp_path):
         [sys.executable, "-m", "converter", str(SAMPLE), "--out", str(tmp_path / "out")],
         cwd=ROOT, capture_output=True, text=True,
     )
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 1, result.stderr
     assert (tmp_path / "out" / "conversion_report.md").exists()

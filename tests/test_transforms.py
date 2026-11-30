@@ -309,3 +309,54 @@ def test_ambiguous_reference_fails_the_model():
     m = model(f)
     assert m.failed
     assert any("several source definitions" in e for e in messages(m, "error"))
+
+
+# --- every unsupported construct on the path is reported -------------------------
+
+
+def test_every_unsupported_instance_on_the_path_is_reported():
+    rtr = transformation("RTR_X", "Router", port("ID"))
+    jnr = transformation("JNR_X", "Joiner", port("ID"))
+    f = build(
+        [rtr, jnr],
+        [instance("RTR_X", type_="Router"), instance("JNR_X", type_="Joiner")],
+        [connect("SQ_SRC.ID", "RTR_X.ID"), connect("RTR_X.ID", "JNR_X.ID"), connect("JNR_X.ID", "TGT_T.KEY")],
+    )
+    errors = messages(model(f), "error")
+    assert any(e.startswith("JNR_X:") and "Joiner" in e for e in errors)
+    assert any(e.startswith("RTR_X:") and "Router" in e for e in errors)
+
+
+def test_failing_expression_ports_and_what_feeds_them_are_all_reported():
+    jnr = transformation("JNR_X", "Joiner", port("ID"), port("AMT", datatype="decimal"))
+    e = transformation(
+        "EXP_X", "Expression",
+        port("ID"),
+        port("AMT_IN", "INPUT", "decimal"),
+        port("V_A", "LOCAL VARIABLE", "decimal", expression="AMT_IN"),
+        port("TOTAL", "OUTPUT", "decimal", expression="SUM(AMT_IN)"),
+        port("VAR_OUT", "OUTPUT", "decimal", expression="V_A"),
+    )
+    f = build(
+        [jnr, e],
+        [instance("JNR_X", type_="Joiner"), instance("EXP_X")],
+        [connect("SQ_SRC.ID", "JNR_X.ID"), connect("SQ_SRC.AMT", "JNR_X.AMT"),
+         connect("JNR_X.ID", "EXP_X.ID"), connect("JNR_X.AMT", "EXP_X.AMT_IN"),
+         connect("EXP_X.TOTAL", "TGT_T.KEY"), connect("EXP_X.VAR_OUT", "TGT_T.AMOUNT")],
+    )
+    errors = messages(model(f), "error")
+    assert any(x.startswith("EXP_X.TOTAL:") for x in errors)
+    assert any(x.startswith("EXP_X.VAR_OUT:") for x in errors)
+    assert any(x.startswith("JNR_X:") for x in errors)
+    assert len(errors) == 3
+
+
+def test_sample_stg_locations_reports_union_and_router():
+    from pathlib import Path
+
+    from converter.parser import parse_file
+
+    models, _ = convert_folder(parse_file(Path(__file__).parent.parent / "FLOWLINE_DEMO_JAFFLESHOP.xml"))
+    m = next(x for x in models if x.name == "stg_locations")
+    locations = {i.location for i in m.issues if i.severity == "error"}
+    assert {"UN_REGIONS", "RTR_REGION"} <= locations

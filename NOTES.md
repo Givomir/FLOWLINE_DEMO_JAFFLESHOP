@@ -210,8 +210,12 @@ So the guard is required.
   target columns. Each instance is translated only for the demanded ports, so an
   unsupported construct is an error only when it is on the path of a connected column
   (then the model fails); an unused unsupported port or variable port is a warning.
-  The walk stops at the first unsupported instance on a path, so a model reports the
-  blocking construct nearest to the target, not every one behind it.
+  **Every** unsupported construct on the path is reported (changed at the user's
+  request; my first version stopped at the nearest one): after an error the walk goes
+  on upstream, through all connected inputs of an unsupported transformation (they all
+  shape its rows) or through the inputs a failing Expression port reads, directly or
+  via variable ports. The report shows the full migration effort per model, e.g.
+  `stg_locations` lists the Union and the Router.
 - **Distinct widens the demand.** `Select Distinct` on a Source Qualifier and
   `Distinct` on a Sorter apply to every port the instance carries, so all connected
   ports are kept in that CTE even when this target needs fewer; otherwise the row set
@@ -246,8 +250,10 @@ So the guard is required.
   definition that is not a `ref()`, grouped by lower-case owner, schema = owner),
   `models/<mapping>/<model>.sql`, `models/<mapping>/schema.yml` with the `not_null`
   tests, and `conversion_report.md` (summary table, then the issues per model).
-- Exit code 2 with a message on malformed XML, an invalid mapping graph or an unsafe
-  output directory; 0 otherwise, even when models failed (they fail in dbt, loudly).
+- Exit codes: 0 when every model converted; **1 when any model failed to convert**
+  (changed at the user's request, so CI does not treat a partial migration as success;
+  my first version returned 0); `--allow-unsupported` returns 0 anyway; 2 for malformed
+  XML, an invalid mapping graph or an unsafe output directory.
 - **Output directory safety:** the emitter writes a marker file. On a rerun it deletes
   only its own `models/`, `dbt_project.yml` and report (so stale models cannot linger)
   and keeps dbt's `target/` and `logs/`. It refuses a non-empty directory without the
