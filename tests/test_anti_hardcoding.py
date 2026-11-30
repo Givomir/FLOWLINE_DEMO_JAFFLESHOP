@@ -148,7 +148,8 @@ def create_sources(con, folder, rows=25):
                     values.append(str(((i * 37 + j * 11) % 1000) / (100 if f.scale else 1)))
                 else:
                     # Plain values so that conditions such as IIF(UPPER(TRIM(x)) = ...) are sometimes true.
-                    values.append(f"'{['jaffle', ' Beverage ', 'Y', '1', 'x'][(i + j) % 5]}'" if j else f"'k{i}'")
+                    # k<n> values sometimes equal another table's key, so joins match some rows.
+                    values.append(f"'{['jaffle', ' Beverage ', 'Y', '1', f'k{i % 7}'][(i + j) % 5]}'" if j else f"'k{i}'")
             con.sql(f"insert into {schema}.{source.name.lower()} values ({', '.join(values)})")
 
 
@@ -174,6 +175,7 @@ TARGETS = {
     "STG_ORDERS": "STG_ORDERS",
     "STG_ORDER_ITEMS": "STG_ORDER_ITEMS",
     "STG_PRODUCTS": "STG_PRODUCTS",
+    "STG_SUPPLIES": "STG_SUPPLIES",  # through the Joiner
 }
 
 
@@ -206,5 +208,5 @@ def test_variant_produces_the_same_data(pair, original_target):
     create_sources(con_b, variant)
     rows_a = con_a.sql(runnable(a.sql)).fetchall()
     rows_b = con_b.sql(runnable(b.sql)).fetchall()
-    assert len(rows_a) == 25
+    assert rows_a  # not vacuous
     assert sorted(rows_a, key=repr) == sorted(rows_b, key=repr)

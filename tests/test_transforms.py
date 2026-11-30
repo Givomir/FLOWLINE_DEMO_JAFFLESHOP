@@ -262,24 +262,24 @@ def test_sorter_with_distinct_selects_distinct_over_all_its_ports():
 # --- unsupported transformations: column-level failure scope ---------------------
 
 
-def joiner_folder(on_path: bool):
-    jnr = transformation("JNR_X", "Joiner", port("ID"), port("ID1", "INPUT/OUTPUT/MASTER"))
+def aggregator_folder(on_path: bool):
+    agg = transformation("AGG_X", "Aggregator", port("ID"))
     out = "TGT_T.KEY" if on_path else "TGT_2.KEY"
-    connectors = [connect("SQ_SRC.ID", "JNR_X.ID"), connect("JNR_X.ID", out)]
+    connectors = [connect("SQ_SRC.ID", "AGG_X.ID"), connect("AGG_X.ID", out)]
     if not on_path:
         connectors += DIRECT
-    return build([jnr], [instance("JNR_X", type_="Joiner")], connectors, targets=(TGT, TGT2))
+    return build([agg], [instance("AGG_X", type_="Aggregator")], connectors, targets=(TGT, TGT2))
 
 
 def test_unsupported_transformation_on_the_path_fails_the_model():
-    m = model(joiner_folder(on_path=True))
+    m = model(aggregator_folder(on_path=True))
     assert m.failed
-    assert any("Joiner" in e and "Tier 2" in e for e in messages(m, "error"))
+    assert any("Aggregator" in e and "Tier 2" in e for e in messages(m, "error"))
 
 
 def test_unsupported_transformation_off_the_path_does_not_matter():
-    assert not model(joiner_folder(on_path=False)).failed
-    assert model(joiner_folder(on_path=False), "tgt_2").failed
+    assert not model(aggregator_folder(on_path=False)).failed
+    assert model(aggregator_folder(on_path=False), "tgt_2").failed
 
 
 # --- references ------------------------------------------------------------------
@@ -316,19 +316,19 @@ def test_ambiguous_reference_fails_the_model():
 
 def test_every_unsupported_instance_on_the_path_is_reported():
     rtr = transformation("RTR_X", "Router", port("ID"))
-    jnr = transformation("JNR_X", "Joiner", port("ID"))
+    agg = transformation("AGG_X", "Aggregator", port("ID"))
     f = build(
-        [rtr, jnr],
-        [instance("RTR_X", type_="Router"), instance("JNR_X", type_="Joiner")],
-        [connect("SQ_SRC.ID", "RTR_X.ID"), connect("RTR_X.ID", "JNR_X.ID"), connect("JNR_X.ID", "TGT_T.KEY")],
+        [rtr, agg],
+        [instance("RTR_X", type_="Router"), instance("AGG_X", type_="Aggregator")],
+        [connect("SQ_SRC.ID", "RTR_X.ID"), connect("RTR_X.ID", "AGG_X.ID"), connect("AGG_X.ID", "TGT_T.KEY")],
     )
     errors = messages(model(f), "error")
-    assert any(e.startswith("JNR_X:") and "Joiner" in e for e in errors)
+    assert any(e.startswith("AGG_X:") and "Aggregator" in e for e in errors)
     assert any(e.startswith("RTR_X:") and "Router" in e for e in errors)
 
 
 def test_failing_expression_ports_and_what_feeds_them_are_all_reported():
-    jnr = transformation("JNR_X", "Joiner", port("ID"), port("AMT", datatype="decimal"))
+    agg = transformation("AGG_X", "Aggregator", port("ID"), port("AMT", datatype="decimal"))
     e = transformation(
         "EXP_X", "Expression",
         port("ID"),
@@ -338,16 +338,16 @@ def test_failing_expression_ports_and_what_feeds_them_are_all_reported():
         port("VAR_OUT", "OUTPUT", "decimal", expression="V_A"),
     )
     f = build(
-        [jnr, e],
-        [instance("JNR_X", type_="Joiner"), instance("EXP_X")],
-        [connect("SQ_SRC.ID", "JNR_X.ID"), connect("SQ_SRC.AMT", "JNR_X.AMT"),
-         connect("JNR_X.ID", "EXP_X.ID"), connect("JNR_X.AMT", "EXP_X.AMT_IN"),
+        [agg, e],
+        [instance("AGG_X", type_="Aggregator"), instance("EXP_X")],
+        [connect("SQ_SRC.ID", "AGG_X.ID"), connect("SQ_SRC.AMT", "AGG_X.AMT"),
+         connect("AGG_X.ID", "EXP_X.ID"), connect("AGG_X.AMT", "EXP_X.AMT_IN"),
          connect("EXP_X.TOTAL", "TGT_T.KEY"), connect("EXP_X.VAR_OUT", "TGT_T.AMOUNT")],
     )
     errors = messages(model(f), "error")
     assert any(x.startswith("EXP_X.TOTAL:") for x in errors)
     assert any(x.startswith("EXP_X.VAR_OUT:") for x in errors)
-    assert any(x.startswith("JNR_X:") for x in errors)
+    assert any(x.startswith("AGG_X:") for x in errors)
     assert len(errors) == 3
 
 

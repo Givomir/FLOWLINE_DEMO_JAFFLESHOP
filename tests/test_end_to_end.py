@@ -27,9 +27,9 @@ pytestmark = [
     pytest.mark.skipif(not REFERENCE.exists(), reason="reference DuckDB not built (see NOTES.md)"),
 ]
 
-CONVERTED = ["stg_customers", "stg_order_items", "stg_orders", "stg_products", "products", "supplies"]
+CONVERTED = ["stg_customers", "stg_order_items", "stg_orders", "stg_products", "stg_supplies", "products", "supplies"]
 FAILED = [
-    "stg_locations", "stg_supplies", "customers", "orders", "order_items",
+    "stg_locations", "customers", "orders", "order_items",
     "customer_360", "order_financials", "order_item_enriched", "product_daily_performance", "store_daily_kpis",
 ]
 
@@ -96,16 +96,10 @@ def except_all(db, ours, ref):
 
 def test_converted_models_build_and_the_not_null_test_passes(build):
     statuses, _ = build
-    for name in CONVERTED[:5]:
+    for name in CONVERTED:
         assert statuses[name][0] == "success", name
     tests = {k: v for k, v in statuses.items() if k.startswith("not_null_")}
     assert tests == {"not_null_stg_order_items_order_id": ("pass", "")}
-
-
-def test_core_supplies_converts_but_is_skipped_because_stg_supplies_fails(build):
-    statuses, compiled = build
-    assert statuses["supplies"][0] == "skipped"
-    assert statuses["stg_supplies"][0] == "error"
 
 
 @pytest.mark.parametrize("name", FAILED)
@@ -156,6 +150,19 @@ MAPS = {
     },
 }
 MAPS["products"] = MAPS["stg_products"]  # the reference mart is select * from stg_products; so is ours
+# The reference stg_supplies has no join; ours inner-joins supplies to products (Normal
+# Join). Every supply SKU exists in products and product SKUs are unique, so the join
+# shows only in the row count. supply_id is not unique: the key is (supply_id, product_id).
+# The reference supply_uuid has no counterpart.
+MAPS["stg_supplies"] = {
+    "key": ("supply_id, product_id", "supply_id, product_id"),
+    "equal": [("supply_name", "supply_name"), ("supply_cost", "supply_cost")],
+    "known": [
+        ("supply_cost_cents", "supply_cost * 100", "no reference column: the raw cost in cents"),
+        ("is_perishable", "0", "the XML tests 'Y'/'1', the data holds true/false: always 0; reference is boolean"),
+    ],
+}
+MAPS["supplies"] = MAPS["stg_supplies"]  # both marts are a copy of stg_supplies
 
 
 def select(table, schema, key, columns):
@@ -191,3 +198,4 @@ def test_known_differences_are_real(db):
         "where table_name = 'stg_products' and column_name = 'is_food_item'"
     ).fetchall())
     assert (types["converted"], types["main"]) == ("DECIMAL(1,0)", "BOOLEAN")
+    assert count(db, "select 1 from main.stg_supplies where is_perishable_supply") > 0  # ours is always 0

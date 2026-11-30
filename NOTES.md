@@ -289,8 +289,12 @@ directions. Column maps and known differences live in the test.
 | stg_orders | 61,948 / 61,948 | ids, customer, location, day equal (`ordered_at_day` = reference `ordered_at`) | cents and dollar columns swapped by the XML connectors; `tax_paid_cents` holds dollars cast to NUMBER(15,0), so 0.42 → 0 (61,296 rows lose cents) |
 | stg_products | 10 / 10 | id, name, type, description equal | price columns swapped (`product_price` holds cents); flags are 1/0 instead of booleans |
 | products (core) | 10 / 10 | as stg_products | as stg_products (both models are a copy of stg_products) |
-| supplies (core) | not built | not comparable | converts, but dbt skips it because its upstream `stg_supplies` fails (Joiner, Tier 2) |
-| 10 failed models | — | converter error | each raises `converter: model <name>: ...` when compiled on its own; in `dbt build` 3 report it directly (stg_locations, stg_supplies, customers), 7 are skipped because an upstream failed |
+| stg_supplies | 65 / 65 | supply name and cost equal on key (supply_id, product_id) | reference has no join (ours: Normal Join to products, drops nothing on this data); `supply_cost_cents` has no reference column (= cost × 100); `is_perishable` always 0 vs a boolean; reference `supply_uuid` has no counterpart |
+| supplies (core) | 65 / 65 | as stg_supplies | as stg_supplies (both marts are a copy of stg_supplies) |
+| 9 failed models | — | converter error | each raises `converter: model <name>: ...` when compiled on its own; in `dbt build` 4 report it directly (stg_locations, customers, orders, order_items), 5 are skipped because an upstream failed |
+
+Updated after the Joiner (Tier 2, below): before it, `stg_supplies` failed and core
+`supplies` was skipped because of it.
 
 - Every known difference is checked twice: the reference expression that reproduces our
   column must give 0 rows either way, and a naive same-name comparison must differ (so
@@ -299,6 +303,43 @@ directions. Column maps and known differences live in the test.
   failed model raises the converter error, the test compiles each one on its own with
   dbt's in-process runner and one parsed manifest, in a child process (dbt's thread
   pools printed a harmless `WinError 6` traceback at interpreter exit on Windows).
+
+## Tier 2: Joiner (2026-11-30)
+
+Sources (checked by the user against the documentation; my plan was written from
+memory because docs.informatica.com refused automated fetches with HTTP 403):
+- Informatica Developer Transformation Guide, "Join Types": master outer "keeps all
+  rows of data from the detail source and the matching rows from the master source";
+  detail outer the reverse; full outer keeps both.
+- PowerCenter 10.5 Transformation Guide, "Defining a Join Condition": "The Joiner
+  transformation does not match null values." Both ports in a condition must have the
+  same datatype.
+
+Decisions:
+- Master side = ports with `MASTER` in `PORTTYPE`; every other port is detail. Neither
+  instance order nor condition operand order decides it.
+- SQL, detail aliased `d`, master `m` (also covers a self-join):
+  Normal `d inner join m`; Master Outer `d left join m`; Detail Outer `m left join d`;
+  Full Outer `d full outer join m`. SQL equality never matches NULL, as in Informatica.
+- The condition is parsed with the expression parser: only `=` between one master and
+  one detail port, as plain port names, combined with AND. Ports are found
+  case-insensitively and followed through their connector to the upstream column
+  (`CUSTOMER_ID1` → `m.customer_id`). Different datatypes on the two ports fail the
+  model explicitly instead of letting DuckDB cast (user's request).
+- Unsupported (fail the model): other join types, `Case Sensitive String Comparison =
+  NO`, a `Transformation Scope` other than `All Input`, a side that reads from more
+  than one upstream instance, an input default on a Joiner port (it would make NULL
+  keys join). `Sorted Input` is ignored (a performance hint).
+- Only demanded output ports are selected; key ports are always read. The join itself
+  does not depend on the selected columns, so pruning cannot change the row count.
+- Joiner ports are not "pass-through" for the not_null trace: an outer join can produce
+  NULLs that do not come from the source.
+- Tests: the user's fixture (master 1, 2, 2; detail 2, 3, NULL) for all four join types
+  in DuckDB, NULL keys on both sides, swapped `PORTTYPE`, multi-key AND, every
+  unsupported case. The anti-hard-coding test now also covers `STG_SUPPLIES`, through
+  the Joiner.
+- Result on the sample: `stg_supplies` converts and core `supplies` builds; every other
+  failing model still needs an Aggregator (Tier 2) or Tier 3 constructs.
 
 ## Risks (for the README)
 

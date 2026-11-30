@@ -5,7 +5,8 @@ translated only for the ports that are demanded from it, so an unsupported const
 fails the model (report error plus a compile error in the SQL) only when it lies on the
 path of a connected column; elsewhere it is a warning.
 
-Tier 1 supports Source Qualifier, Expression (no variable ports), Filter and Sorter.
+Supported: Source Qualifier, Expression (no variable ports), Filter, Sorter (Tier 1) and
+Joiner (Tier 2).
 """
 
 from __future__ import annotations
@@ -21,8 +22,16 @@ from converter.references import Ref, Source, TableRef, resolve_tables
 from converter.report import Issue, Unsupported
 from converter.translate import condition_sql, value_sql
 
-_TIERS = {"Joiner": 2, "Aggregator": 2, "Router": 3, "Custom Transformation": 3}
+_TIERS = {"Aggregator": 2, "Router": 3, "Custom Transformation": 3}
 _PASS_THROUGH_TYPES = {"Source Qualifier", "Expression", "Filter", "Sorter"}
+# Join Type -> (first side, SQL join, second side); d = detail, m = master.
+# Master Outer keeps all detail rows, Detail Outer keeps all master rows (see NOTES.md).
+_JOINS = {
+    "Normal Join": ("d", "inner join", "m"),
+    "Master Outer Join": ("d", "left join", "m"),
+    "Detail Outer Join": ("m", "left join", "d"),
+    "Full Outer Join": ("d", "full outer join", "m"),
+}
 
 
 @dataclass
@@ -153,6 +162,8 @@ def _plan(ctx: _Context, inst: Instance, demanded: set[str]) -> set[str]:
                     _check_input_default(ctx, inst, p)
             ctx.ctes[inst.name] = _select_block(lines, f"from {ident(upstream[0])}", distinct, where)
             return inputs
+        if kind == "Joiner":
+            return _joiner(ctx, inst, definition, demanded)
         tier = _TIERS.get(kind)
         plan = f" yet (Tier {tier})" if tier else ""
         module = definition.attributes.get("Module Identifier")
@@ -161,6 +172,92 @@ def _plan(ctx: _Context, inst: Instance, demanded: set[str]) -> set[str]:
     except Unsupported as e:
         ctx.error(inst.name, str(e))
         return {p.name for p in definition.ports if ctx.graph.incoming(inst.name, p.name)}
+
+
+def _joiner(ctx: _Context, inst: Instance, t: Transformation, demanded: set[str]) -> set[str]:
+    """Master ports have MASTER in PORTTYPE; every other port is on the detail side."""
+    join_type = t.attributes.get("Join Type", "")
+    if join_type not in _JOINS:
+        raise Unsupported(f"join type {join_type!r} is not supported")
+    if t.attributes.get("Case Sensitive String Comparison", "YES").upper() != "YES":
+        raise Unsupported("Case Sensitive String Comparison = NO is not supported")
+    scope = t.attributes.get("Transformation Scope", "All Input")
+    if scope != "All Input":
+        raise Unsupported(f"Transformation Scope {scope!r} is not supported")
+    master = {p.name for p in t.ports if "MASTER" in p.port_type.split("/")}
+    side = {p.name: "m" if p.name in master else "d" for p in t.ports}
+    upstream: dict[str, set[str]] = {"d": set(), "m": set()}
+    for p in t.ports:
+        c = ctx.graph.incoming(inst.name, p.name)
+        if c is not None:
+            upstream[side[p.name]].add(c.from_instance)
+    for s, label in (("d", "detail"), ("m", "master")):
+        if len(upstream[s]) != 1:
+            raise Unsupported(f"{label} side reads from {len(upstream[s])} instances; exactly one is supported")
+    keys = _join_keys(t, master)
+    inputs = set(demanded) | {p for pair in keys for p in pair}
+
+    def column(port: str) -> str:
+        c = ctx.graph.incoming(inst.name, port)
+        if c is None:
+            raise Unsupported(f"input port {port} is not connected")
+        return f"{side[port]}.{ident(c.from_field)}"
+
+    lines = []
+    for p in t.ports:
+        if p.name in demanded:
+            if "OUTPUT" not in p.port_type.split("/"):
+                raise Unsupported(f"port {p.name} is not an output port")
+            lines.append(f"{column(p.name)} as {ident(p.name)}")
+    on = "\n        and ".join(f"{column(d)} = {column(m)}" for d, m in keys)
+    first, join, second = _JOINS[join_type]
+    relation = {s: f"{ident(upstream[s].pop())} as {s}" for s in ("d", "m")}
+    from_ = f"from {relation[first]}\n    {join} {relation[second]}\n        on {on}"
+    for p in t.ports:
+        if p.name in inputs:
+            _check_input_default(ctx, inst, p)
+    ctx.ctes[inst.name] = _select_block(lines, from_)
+    return inputs
+
+
+def _join_keys(t: Transformation, master: set[str]) -> list[tuple[str, str]]:
+    """(detail port, master port) pairs from a condition of `=` comparisons joined with AND."""
+    text = t.attributes.get("Join Condition", "").strip()
+    if not text:
+        raise Unsupported("no join condition")
+    ports = {p.name.upper(): p for p in t.ports}
+    keys = []
+
+    def walk(node) -> None:
+        if isinstance(node, Binary) and node.op == "AND":
+            walk(node.left)
+            walk(node.right)
+            return
+        if not isinstance(node, Binary) or node.op != "=":
+            raise Unsupported(
+                f"join condition {text!r}: only equality comparisons combined with AND are supported"
+            )
+        if not (isinstance(node.left, Name) and isinstance(node.right, Name)):
+            raise Unsupported(f"join condition {text!r}: operands must be plain port names")
+        pair = []
+        for operand in (node.left, node.right):
+            p = ports.get(operand.name.upper())
+            if p is None:
+                raise Unsupported(f"join condition: unknown port {operand.name}")
+            pair.append(p)
+        a, b = pair
+        if (a.name in master) == (b.name in master):
+            raise Unsupported(f"join condition {a.name} = {b.name} must compare a master and a detail port")
+        if a.datatype != b.datatype:
+            raise Unsupported(
+                f"join condition {a.name} = {b.name}: different datatypes ({a.datatype} and {b.datatype}); "
+                "Informatica requires the same datatype"
+            )
+        detail, master_port = (b, a) if a.name in master else (a, b)
+        keys.append((detail.name, master_port.name))
+
+    walk(parse_expression(text))
+    return keys
 
 
 def _source_qualifier(ctx: _Context, inst: Instance, t: Transformation, demanded: set[str]) -> set[str]:

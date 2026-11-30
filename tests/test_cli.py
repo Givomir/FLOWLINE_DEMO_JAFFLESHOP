@@ -8,7 +8,7 @@ from converter.cli import main
 
 ROOT = Path(__file__).parent.parent
 SAMPLE = ROOT / "FLOWLINE_DEMO_JAFFLESHOP.xml"
-TIER1_STAGING = ["stg_customers", "stg_order_items", "stg_orders", "stg_products"]
+CONVERTED_STAGING = ["stg_customers", "stg_order_items", "stg_orders", "stg_products", "stg_supplies"]
 GUARD = "{% if execute %}{{ exceptions.raise_compiler_error("
 
 
@@ -17,23 +17,23 @@ def test_converts_the_sample(tmp_path, capsys):
     assert main([str(SAMPLE), "--out", str(out), "--allow-unsupported"]) == 0
     staging = out / "models" / "m_fl_js_staging_full"
     assert sorted(p.stem for p in staging.glob("*.sql")) == sorted(
-        TIER1_STAGING + ["stg_locations", "stg_supplies"]
+        CONVERTED_STAGING + ["stg_locations"]
     )
     assert len(list((out / "models").rglob("*.sql"))) == 16
-    for name in TIER1_STAGING:
+    for name in CONVERTED_STAGING:
         assert GUARD not in (staging / f"{name}.sql").read_text()
-    for name in ("stg_locations", "stg_supplies"):
-        assert GUARD in (staging / f"{name}.sql").read_text()
+    assert GUARD in (staging / "stg_locations.sql").read_text()
     report = (out / "conversion_report.md").read_text()
     assert "| stg_customers | m_FL_JS_STAGING_FULL | STG_CUSTOMERS | converted |" in report
-    assert "| stg_supplies | m_FL_JS_STAGING_FULL | STG_SUPPLIES | FAILED |" in report
+    assert "| stg_locations | m_FL_JS_STAGING_FULL | STG_LOCATIONS | FAILED |" in report
+    assert "| stg_supplies | m_FL_JS_STAGING_FULL | STG_SUPPLIES | converted" in report
     printed = capsys.readouterr().out
     assert "16 models" in printed
 
 
 def test_unsupported_models_make_the_exit_code_1_by_default(tmp_path, capsys):
     assert main([str(SAMPLE), "--out", str(tmp_path / "out")]) == 1
-    assert "10 failed" in capsys.readouterr().out
+    assert "9 failed" in capsys.readouterr().out
 
 
 def test_unsafe_output_directory_exits_with_2(tmp_path, capsys):
