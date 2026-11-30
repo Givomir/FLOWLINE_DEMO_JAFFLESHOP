@@ -56,8 +56,22 @@ def test_integer_divided_by_100_is_not_integer_division(con):
     assert scalar(con, f"select {sql} from (select 42::integer as a)") == pytest.approx(0.42)
 
 
-def test_division_by_zero_is_infinity_not_an_error(con):
-    # Informatica raises a row error here; DuckDB returns inf. Known difference.
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("NOT A = B", 0),  # Informatica: (NOT 2) = 1 -> 0 = 1 -> FALSE; SQL's not (2 = 1) would be TRUE
+        ("NOT (A = B)", 1),
+        ("A - B - B", 0),
+        ("A + B * A", 4),
+    ],
+)
+def test_printed_sql_evaluates_like_the_informatica_parse(con, text, expected):
+    sql = translate(text, {"A": ("a", "integer"), "B": ("b", "integer")})
+    assert scalar(con, f"select {sql} from (select 2::integer as a, 1::integer as b)") == expected
+
+
+def test_division_by_zero_is_infinity(con):
+    # DuckDB returns inf. Informatica's behaviour is not verified against its docs.
     sql = translate("A / B", {"A": ("a", "integer"), "B": ("b", "integer")})
     assert scalar(con, f"select {sql} from (select 1::integer as a, 0::integer as b)") == float("inf")
 

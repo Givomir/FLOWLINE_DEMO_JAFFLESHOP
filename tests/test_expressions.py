@@ -41,17 +41,37 @@ def test_multiplication_binds_tighter_than_addition():
     assert parse_expression("A + B * C") == Binary("+", A, Binary("*", B, C))
 
 
+# Operator precedence per the PowerCenter 10.5 Transformation Language Reference,
+# "Operator Precedence", highest first: ( ); unary + - NOT; * / %; + -; ||;
+# < <= > >=; = <> != ^=; AND; OR. Equal precedence evaluates left to right.
+
+
 def test_binary_operators_are_left_associative():
     assert parse_expression("A - B - C") == Binary("-", Binary("-", A, B), C)
-    assert parse_expression("A || B + C") == Binary("+", Binary("||", A, B), C)
+    assert parse_expression("A || B || C") == Binary("||", Binary("||", A, B), C)
+
+
+def test_concatenation_binds_looser_than_addition():
+    assert parse_expression("A || B + C") == Binary("||", A, Binary("+", B, C))
+    assert parse_expression("A + B || C") == Binary("||", Binary("+", A, B), C)
+
+
+def test_concatenation_binds_tighter_than_comparison():
+    assert parse_expression("A || B < C") == Binary("<", Binary("||", A, B), C)
 
 
 def test_unary_minus_binds_tightest():
     assert parse_expression("-A * B") == Binary("*", Unary("-", A), B)
 
 
+def test_not_is_unary_and_binds_tighter_than_comparison():
+    assert parse_expression("NOT A = B") == Binary("=", Unary("NOT", A), B)
+    assert parse_expression("NOT NOT A") == Unary("NOT", Unary("NOT", A))
+    assert parse_expression("NOT A * B") == Binary("*", Unary("NOT", A), B)
+
+
 def test_comparison_below_arithmetic_and_above_logic():
-    expr = parse_expression("A + 1 > B AND C = 2 OR NOT A = B")
+    expr = parse_expression("A + 1 > B AND C = 2 OR NOT (A = B)")
     assert expr == Binary(
         "OR",
         Binary("AND", Binary(">", Binary("+", A, Number("1")), B), Binary("=", C, Number("2"))),

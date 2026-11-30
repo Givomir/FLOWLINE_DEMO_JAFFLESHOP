@@ -4,6 +4,10 @@ Informatica has no boolean port type: a comparison used as a value is 1, 0 or NU
 and a number used as a condition is true when it is not 0. The translator therefore
 tracks a kind per subexpression: number, string, date, boolean or null.
 
+Every non-atomic operand is parenthesised, so the SQL means what the Informatica parse
+means regardless of SQL's own precedence (for example NOT binds tighter than `=` in
+Informatica but looser in SQL).
+
 Anything outside Tier 1 raises Unsupported with the reason.
 """
 
@@ -27,17 +31,13 @@ _KINDS = {
 }
 _AGGREGATES = {"SUM", "MAX", "MIN", "COUNT", "AVG", "FIRST", "LAST", "MEDIAN", "PERCENTILE", "STDDEV", "VARIANCE"}
 _IIF_DEFAULTS = {"number": "0", "string": "''", "date": "null"}
-# Binding strength of the printed SQL; higher binds tighter.
-_LEVEL = {"OR": 1, "AND": 2, "NOT": 3, "=": 4, "<>": 4, "<": 4, "<=": 4, ">": 4, ">=": 4,
-          "||": 5, "+": 6, "-": 6, "*": 7, "/": 7, "%": 7}
-_ATOM = 9
 
 
 @dataclass(frozen=True)
 class _Sql:
     text: str
     kind: str
-    level: int = _ATOM
+    atomic: bool = True
 
 
 def value_sql(node: Node, resolve: Resolver) -> tuple[str, str]:
@@ -66,7 +66,7 @@ class _Translator:
         if sql.kind == "boolean":
             return sql
         if sql.kind == "number":
-            return _Sql(f"{_wrap(sql, 4)} <> 0", "boolean", 4)
+            return _Sql(f"{_wrap(sql)} <> 0", "boolean", atomic=False)
         raise Unsupported(f"a {sql.kind} value cannot be used as a condition")
 
     def any(self, node: Node) -> _Sql:
@@ -93,14 +93,13 @@ class _Translator:
 
     def unary(self, node: Unary) -> _Sql:
         if node.op == "NOT":
-            return _Sql(f"not {_wrap(self.condition(node.operand), _ATOM)}", "boolean", 3)
+            return _Sql(f"not {_wrap(self.condition(node.operand))}", "boolean", atomic=False)
         operand = self.value(node.operand)
         _expect(operand, {"number"}, f"unary {node.op}")
         return _Sql(f"({node.op}{operand.text})", "number")
 
     def binary(self, node: Binary) -> _Sql:
         op = node.op
-        level = _LEVEL[op]
         if op in ("AND", "OR"):
             left, right = self.condition(node.left), self.condition(node.right)
             kind = "boolean"
@@ -113,7 +112,7 @@ class _Translator:
             else:
                 _same_kind(left, right, {"number", "string", "date"}, op)
                 kind = "boolean"
-        return _Sql(f"{_wrap(left, level)} {op.lower()} {_wrap(right, level + 1)}", kind, level)
+        return _Sql(f"{_wrap(left)} {op.lower()} {_wrap(right)}", kind, atomic=False)
 
     def call(self, node: Call) -> _Sql:
         name, args = node.name, node.args
@@ -123,7 +122,7 @@ class _Translator:
             return self.iif(args)
         if name == "ISNULL":
             (x,) = _arity(name, args, 1)
-            return _Sql(f"{_wrap(self.value(x), 5)} is null", "boolean", 4)
+            return _Sql(f"{_wrap(self.value(x))} is null", "boolean", atomic=False)
         if name in ("UPPER", "LTRIM", "RTRIM"):
             (x,) = _arity(name, args, 1)
             sql = self.value(x)
@@ -166,9 +165,9 @@ class _Translator:
         return _Sql(f"case when {cond.text} then {then.text} else {other.text} end", kind)
 
 
-def _wrap(sql: _Sql, level: int) -> str:
-    """Parenthesise `sql` if it binds less tightly than `level` requires."""
-    return sql.text if sql.level >= level else f"({sql.text})"
+def _wrap(sql: _Sql) -> str:
+    """Parenthesise `sql` unless it is atomic (name, literal, call, case, cast)."""
+    return sql.text if sql.atomic else f"({sql.text})"
 
 
 def _arity(name: str, args: tuple[Node, ...], n: int) -> tuple[Node, ...]:

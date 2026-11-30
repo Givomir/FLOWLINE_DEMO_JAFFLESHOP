@@ -1,16 +1,18 @@
 """Tokenizer, syntax tree and recursive-descent parser for the Informatica expression language.
 
-Operator precedence, lowest first (Informatica Transformation Language Reference,
-"Operators"; the split of = <> from < > and || sharing the level of + - is our reading):
+Operator precedence, lowest first (PowerCenter 10.5 Transformation Language Reference,
+"Operator Precedence"; equal precedence evaluates left to right):
 
     OR
     AND
-    NOT
     =  <>  !=  ^=
     <  <=  >  >=
-    +  -  ||
+    ||
+    +  -
     *  /  %
-    unary + -
+    unary +  -  NOT
+
+Unlike SQL, NOT binds tighter than comparisons: NOT A = B means (NOT A) = B.
 
 The parser only checks syntax. Which functions exist and what they mean is decided by
 the translator.
@@ -93,7 +95,8 @@ _TOKEN = re.compile(
 _LEVELS = [
     {"=", "<>", "!=", "^="},
     {"<", "<=", ">", ">="},
-    {"+", "-", "||"},
+    {"||"},
+    {"+", "-"},
     {"*", "/", "%"},
 ]
 
@@ -168,18 +171,12 @@ class _Parser:
         return self.logical("OR")
 
     def logical(self, word: str) -> Node:
-        lower = (lambda: self.logical("AND")) if word == "OR" else self.negation
+        lower = (lambda: self.logical("AND")) if word == "OR" else (lambda: self.binary(0))
         node = lower()
         while self.at_keyword(word):
             self.take()
             node = Binary(word, node, lower())
         return node
-
-    def negation(self) -> Node:
-        if self.at_keyword("NOT"):
-            self.take()
-            return Unary("NOT", self.negation())
-        return self.binary(0)
 
     def binary(self, level: int) -> Node:
         if level == len(_LEVELS):
@@ -194,6 +191,9 @@ class _Parser:
     def unary(self) -> Node:
         if self.at_op({"+", "-"}):
             return Unary(self.take().text, self.unary())
+        if self.at_keyword("NOT"):
+            self.take()
+            return Unary("NOT", self.unary())
         return self.primary()
 
     def primary(self) -> Node:

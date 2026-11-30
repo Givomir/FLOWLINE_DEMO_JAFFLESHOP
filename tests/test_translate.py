@@ -88,8 +88,24 @@ def test_isnull_and_not():
 
 
 def test_logical_operators():
-    assert c("S = 'Y' OR S = '1'") == "t.s = 'Y' or t.s = '1'"
-    assert c("N > 0 AND (M > 0 OR D > 0)") == "t.n > 0 and (t.m > 0 or t.d > 0)"
+    assert c("S = 'Y' OR S = '1'") == "(t.s = 'Y') or (t.s = '1')"
+    assert c("N > 0 AND (M > 0 OR D > 0)") == "(t.n > 0) and ((t.m > 0) or (t.d > 0))"
+
+
+# The SQL must mean what the Informatica parse means, whatever SQL's own precedence is:
+# every non-atomic operand is parenthesised.
+
+
+def test_not_binds_to_its_operand_only():
+    # Informatica: (NOT M) = N, with NOT M being 1 or 0.
+    assert c("NOT M = N") == "cast(not (t.m <> 0) as integer) = t.n"
+
+
+def test_nested_operators_are_always_parenthesised():
+    assert v("N + M * D") == ("t.n + (t.m * t.d)", "number")
+    assert v("N - M - D") == ("(t.n - t.m) - t.d", "number")
+    assert v("S || S || S") == ("(t.s || t.s) || t.s", "string")
+    assert c("N = M < D") == "t.n = cast(t.m < t.d as integer)"
 
 
 def test_string_functions():

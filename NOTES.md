@@ -149,10 +149,10 @@ So the guard is required.
 
 - Tokenizer (one regex) plus recursive-descent parser into frozen dataclasses. The
   parser only checks syntax; the translator decides which functions exist.
-- Precedence, lowest first: OR, AND, NOT, `= <> != ^=`, `< <= > >=`, `+ - ||`,
-  `* / %`, unary `+ -`. **Unverified:** that `||` shares the level of `+ -` and that
-  equality binds looser than `< >`. Neither matters for the sample (no `||`, no mixed
-  comparisons); check the Transformation Language Reference, "Operator precedence".
+- Precedence, lowest first (corrected, see "Mistakes"; source: PowerCenter 10.5
+  Transformation Language Reference, "Operator Precedence"): OR, AND, `= <> != ^=`,
+  `< <= > >=`, `||`, `+ -`, `* / %`, unary `+ - NOT`. Equal precedence is left to right.
+  Unlike SQL, NOT binds tighter than comparisons: `NOT A = B` is `(NOT A) = B`.
 - `!=` and `^=` are normalised to `<>`. Function names and AND/OR/NOT/NULL are
   case-insensitive. `--` and `//` start comments. `$$NAME` is a parameter node.
 - No escape for a quote inside a string literal (`''` lexes as two strings and fails
@@ -168,8 +168,10 @@ So the guard is required.
   boolean, null). A comparison used as a port value is printed as
   `cast(<cmp> as integer)` (Informatica TRUE = 1, NULL stays NULL); a number used as a
   condition becomes `<x> <> 0`. Mixed kinds (`'a' + 1`, IIF branches of different
-  types) are unsupported rather than guessed. Parentheses follow SQL precedence; unary
-  minus is always parenthesised (so `- -x` can never print as a `--` comment).
+  types) are unsupported rather than guessed. Every non-atomic operand is
+  parenthesised (corrected; first version followed SQL precedence), so the SQL means
+  the Informatica parse whatever SQL's precedence is. Unary minus is printed as
+  `(-x)`, so `- -x` can never become a `--` comment.
 - **Tier 1 functions:** IIF (2 and 3 arguments), ISNULL, UPPER, LTRIM/RTRIM (1 argument),
   TRUNC (1 argument; date or number by kind), TO_CHAR (date, literal format), TO_DATE
   (string, literal format). Aggregates fail with "only valid in an Aggregator (Tier 2)";
@@ -192,8 +194,9 @@ So the guard is required.
   - integer `/ 100` is float division (42 / 100 = 0.42);
   - `%y` puts 00–68 in 20xx and 69–99 in 19xx. **Assumed** to match Informatica `YY`
     for the sample (2024–2025); Informatica's rule for other years is a risk;
-  - **surprise:** division by zero returns `inf` in DuckDB; Informatica raises a row
-    error. Pinned by a test as a known difference.
+  - **surprise:** division by zero returns `inf` in DuckDB (pinned by a test).
+    **Unverified:** what Informatica does (I assumed a row error; no documentation
+    checked), so whether this is a difference is open.
 - All 45 expressions in the staging mapping translate. In the marts only aggregates
   (Tier 2) and DATE_DIFF (Tier 3) fail.
 
@@ -204,9 +207,8 @@ So the guard is required.
 - Aggregator "last row" ports.
 - Port-level precision/scale not applied (high precision off; unverified semantics).
 - Two-digit year century in `TO_DATE(..., 'YY')`.
-- Division by zero: `inf` in DuckDB, a row error in Informatica.
+- Division by zero: `inf` in DuckDB; Informatica's behaviour unverified.
 - `||` with NULL operands (unverified Informatica semantics).
-- Operator precedence of `||` and of `=` vs `<` (our reading of the docs).
 - Input `ERROR(...)` defaults reject NULL rows in Informatica; we keep them and test.
 - Reference project mismatch, in structure and in logic.
 
@@ -223,3 +225,15 @@ So the guard is required.
 - (Claude, step 3) Two test bugs found on the first run: `pytest.raises(match="expected ')'")`
   is an invalid regex (fixed with `re.escape`), and the sample has exactly 200
   expressions, not more than 200.
+- (Claude, steps 3–4; found by the user checking the documentation) Wrong operator
+  precedence. I put `||` on the level of `+ -` and NOT below comparisons (as in SQL)
+  without checking the reference, and wrote "our reading" instead of citing it. The
+  PowerCenter 10.5 Transformation Language Reference, "Operator Precedence", has `||`
+  below `+ -` and NOT as a unary operator above `* / %`. Consequence: `NOT A = B` was
+  translated as SQL `not (A = B)`, which differs from Informatica's `(NOT A) = B`
+  (A = 2, B = 1 gives TRUE instead of FALSE). Fixed in the parser; the printer now
+  parenthesises every non-atomic operand; a DuckDB test evaluates the printed SQL for
+  this case. `^=` was already supported and tested. The sample's only NOT
+  (`NOT ISNULL(...)`) was not affected.
+- (Claude, step 4) Stated "Informatica raises a row error" on division by zero without
+  a source. Now marked unverified.
