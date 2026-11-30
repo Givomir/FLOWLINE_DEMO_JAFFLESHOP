@@ -239,6 +239,22 @@ So the guard is required.
   `stg_locations` (Union) fail as expected; core `products` and `supplies` already
   convert; every other mart fails on a Tier 2/3 construct.
 
+## Step 6: emitter and CLI (2026-11-30)
+
+- `python -m converter <xml> --out <dir>` writes `dbt_project.yml` (project and profile
+  name from the folder name, every model `table`), `models/sources.yml` (every source
+  definition that is not a `ref()`, grouped by lower-case owner, schema = owner),
+  `models/<mapping>/<model>.sql`, `models/<mapping>/schema.yml` with the `not_null`
+  tests, and `conversion_report.md` (summary table, then the issues per model).
+- Exit code 2 with a message on malformed XML, an invalid mapping graph or an unsafe
+  output directory; 0 otherwise, even when models failed (they fail in dbt, loudly).
+- **Output directory safety:** the emitter writes a marker file. On a rerun it deletes
+  only its own `models/`, `dbt_project.yml` and report (so stale models cannot linger)
+  and keeps dbt's `target/` and `logs/`. It refuses a non-empty directory without the
+  marker.
+- `dbt parse` on the generated sample project succeeds (all 16 models, including the
+  failure models' guarded Jinja). The end-to-end build and comparison are not run yet.
+
 ## Risks (for the README)
 
 - Master/detail direction in outer joins; NULL keys in joins.

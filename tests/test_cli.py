@@ -1,0 +1,47 @@
+"""Tests for the command line: python -m converter <xml> --out <dir>."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+from converter.cli import main
+
+ROOT = Path(__file__).parent.parent
+SAMPLE = ROOT / "FLOWLINE_DEMO_JAFFLESHOP.xml"
+TIER1_STAGING = ["stg_customers", "stg_order_items", "stg_orders", "stg_products"]
+GUARD = "{% if execute %}{{ exceptions.raise_compiler_error("
+
+
+def test_converts_the_sample(tmp_path, capsys):
+    out = tmp_path / "out"
+    assert main([str(SAMPLE), "--out", str(out)]) == 0
+    staging = out / "models" / "m_fl_js_staging_full"
+    assert sorted(p.stem for p in staging.glob("*.sql")) == sorted(
+        TIER1_STAGING + ["stg_locations", "stg_supplies"]
+    )
+    assert len(list((out / "models").rglob("*.sql"))) == 16
+    for name in TIER1_STAGING:
+        assert GUARD not in (staging / f"{name}.sql").read_text()
+    for name in ("stg_locations", "stg_supplies"):
+        assert GUARD in (staging / f"{name}.sql").read_text()
+    report = (out / "conversion_report.md").read_text()
+    assert "| stg_customers | m_FL_JS_STAGING_FULL | STG_CUSTOMERS | converted |" in report
+    assert "| stg_supplies | m_FL_JS_STAGING_FULL | STG_SUPPLIES | FAILED |" in report
+    printed = capsys.readouterr().out
+    assert "16 models" in printed
+
+
+def test_invalid_xml_exits_with_an_error(tmp_path, capsys):
+    bad = tmp_path / "bad.xml"
+    bad.write_text("<POWERMART><REPOSITORY></REPOSITORY></POWERMART>")
+    assert main([str(bad), "--out", str(tmp_path / "out")]) == 2
+    assert "expected exactly one folder" in capsys.readouterr().err
+
+
+def test_runs_as_a_module(tmp_path):
+    result = subprocess.run(
+        [sys.executable, "-m", "converter", str(SAMPLE), "--out", str(tmp_path / "out")],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "out" / "conversion_report.md").exists()
