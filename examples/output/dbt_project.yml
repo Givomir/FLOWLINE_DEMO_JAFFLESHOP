@@ -1,0 +1,9 @@
+name: flowline_demo_jaffleshop
+version: "1.0.0"
+config-version: 2
+profile: flowline_demo_jaffleshop
+model-paths: ["models"]
+
+models:
+  flowline_demo_jaffleshop:
+    +materialized: table

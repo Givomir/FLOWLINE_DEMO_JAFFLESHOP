@@ -1,0 +1,43 @@
+-- Generated from mapping m_FL_JS_MARTS_ENRICHED, target CUSTOMER_360 (instance CUSTOMER_360). Do not edit by hand.
+-- CONVERSION FAILED: this model cannot be converted faithfully; see conversion_report.md.
+-- ERROR EXP_RFM_SEGMENT.RFM_SEGMENT: refers to variable port v_SEGMENT (variable ports are Tier 3)
+-- ERROR EXP_RFM_SCORES.R_SCORE: refers to variable port v_R_SCORE (variable ports are Tier 3)
+-- ERROR EXP_RFM_SCORES.F_SCORE: refers to variable port v_F_SCORE (variable ports are Tier 3)
+-- ERROR EXP_RFM_SCORES.M_SCORE: refers to variable port v_M_SCORE (variable ports are Tier 3)
+-- ERROR EXP_RFM_SCORES.RFM_SCORE: refers to variable port v_R_SCORE (variable ports are Tier 3)
+-- ERROR EXP_RECENCY2.RECENCY_DAYS: refers to variable port v_RECENCY_FINAL (variable ports are Tier 3)
+-- ERROR EXP_CUSTOMER_METRICS.LIFETIME_SPEND: refers to variable port v_SPEND_CL (variable ports are Tier 3)
+-- ERROR EXP_CUSTOMER_METRICS.LIFETIME_SPEND_PRETAX: refers to variable port v_SPEND_PRETAX_CL (variable ports are Tier 3)
+-- ERROR EXP_CUSTOMER_METRICS.LIFETIME_TAX_PAID: refers to variable port v_TAX_CL (variable ports are Tier 3)
+-- ERROR EXP_CUSTOMER_METRICS.LIFETIME_COGS: refers to variable port v_COGS_CL (variable ports are Tier 3)
+-- ERROR EXP_CUSTOMER_METRICS.LIFETIME_GROSS_PROFIT: refers to variable port v_PROFIT_CL (variable ports are Tier 3)
+-- ERROR EXP_CUSTOMER_METRICS.AVG_ORDER_VALUE: refers to variable port v_ORDERS_CL (variable ports are Tier 3)
+-- ERROR EXP_CUSTOMER_METRICS.HIGH_VALUE_ORDERS: refers to variable port v_HIGH_VALUE_CL (variable ports are Tier 3)
+-- ERROR EXP_CUSTOMER_METRICS.CUSTOMER_TYPE: refers to variable port v_ORDERS_CL (variable ports are Tier 3)
+-- ERROR AGGTRANS: Aggregator transformation is not supported yet (Tier 2)
+-- ERROR UN_ORDER_BANDS: Custom Transformation (pmuniontrans) transformation is not supported yet (Tier 3)
+-- ERROR RTR_ORDER_VALUE_BAND: Router transformation is not supported yet (Tier 3)
+-- ERROR EXP_CUSTOMER_ORDER_NUM.CUSTOMER_ORDER_NUMBER: refers to variable port v_ORDER_SEQUENCE (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.ITEM_LINES: refers to variable port v_ITEM_LINES_CL (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.ITEM_REVENUE: refers to variable port v_ITEM_REVENUE_CL (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.ORDER_COGS: refers to variable port v_ORDER_COGS_CL (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.ORDER_GROSS_PROFIT: refers to variable port v_ORDER_GROSS_PROFIT_CL (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.ORDER_GROSS_MARGIN_PCT: refers to variable port v_ITEM_REVENUE_CL (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.FOOD_ITEM_LINES: refers to variable port v_FOOD_ITEM_LINES_CL (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.DRINK_ITEM_LINES: refers to variable port v_DRINK_ITEM_LINES_CL (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.FOOD_SHARE_OF_LINES: refers to variable port v_ITEM_LINES_CL (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.DRINK_SHARE_OF_LINES: refers to variable port v_ITEM_LINES_CL (variable ports are Tier 3)
+-- ERROR AGG_ITEMS_BY_ORDER: Aggregator transformation is not supported yet (Tier 2)
+-- ERROR EXP_ITEM_CALCULATIONS.ITEM_COGS: refers to variable port v_SUPPLY_COST_CL (variable ports are Tier 3)
+-- ERROR EXP_ITEM_CALCULATIONS.ITEM_GROSS_PROFIT: refers to variable port v_SUPPLY_COST_CL (variable ports are Tier 3)
+-- ERROR AGG_SUPPLIES_BY_PRODUCT: Aggregator transformation is not supported yet (Tier 2)
+-- depends_on: {{ ref('stg_customers') }}
+-- depends_on: {{ ref('stg_locations') }}
+-- depends_on: {{ ref('stg_orders') }}
+-- depends_on: {{ ref('stg_orders') }}
+-- depends_on: {{ ref('stg_order_items') }}
+-- depends_on: {{ ref('stg_products') }}
+-- depends_on: {{ ref('stg_supplies') }}
+-- depends_on: {{ ref('stg_customers') }}
+{% if execute %}{{ exceptions.raise_compiler_error("converter: model customer_360: EXP_RFM_SEGMENT.RFM_SEGMENT: refers to variable port v_SEGMENT (variable ports are Tier 3) (and 30 more); see conversion_report.md") }}{% endif %}
+select 1 as conversion_failed

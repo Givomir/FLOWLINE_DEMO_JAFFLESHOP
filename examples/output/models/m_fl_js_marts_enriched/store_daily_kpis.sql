@@ -1,0 +1,30 @@
+-- Generated from mapping m_FL_JS_MARTS_ENRICHED, target STORE_DAILY_KPIS (instance STORE_DAILY_KPIS). Do not edit by hand.
+-- CONVERSION FAILED: this model cannot be converted faithfully; see conversion_report.md.
+-- ERROR AGG_BY_LOCATION_DAY: Aggregator transformation is not supported yet (Tier 2)
+-- ERROR EXP_MARK_FIRST_CUSTOMER.IS_FIRST_CUSTOMER: refers to variable port v_IS_FIRST_CUSTOMER (variable ports are Tier 3)
+-- ERROR UN_ORDER_BANDS: Custom Transformation (pmuniontrans) transformation is not supported yet (Tier 3)
+-- ERROR RTR_ORDER_VALUE_BAND: Router transformation is not supported yet (Tier 3)
+-- ERROR EXP_CUSTOMER_ORDER_NUM.CUSTOMER_ORDER_NUMBER: refers to variable port v_ORDER_SEQUENCE (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.ITEM_LINES: refers to variable port v_ITEM_LINES_CL (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.ITEM_REVENUE: refers to variable port v_ITEM_REVENUE_CL (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.ORDER_COGS: refers to variable port v_ORDER_COGS_CL (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.ORDER_GROSS_PROFIT: refers to variable port v_ORDER_GROSS_PROFIT_CL (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.ORDER_GROSS_MARGIN_PCT: refers to variable port v_ITEM_REVENUE_CL (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.FOOD_ITEM_LINES: refers to variable port v_FOOD_ITEM_LINES_CL (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.DRINK_ITEM_LINES: refers to variable port v_DRINK_ITEM_LINES_CL (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.FOOD_SHARE_OF_LINES: refers to variable port v_ITEM_LINES_CL (variable ports are Tier 3)
+-- ERROR EXP_ORDER_FINANCIALS.DRINK_SHARE_OF_LINES: refers to variable port v_ITEM_LINES_CL (variable ports are Tier 3)
+-- ERROR AGG_ITEMS_BY_ORDER: Aggregator transformation is not supported yet (Tier 2)
+-- ERROR EXP_ITEM_CALCULATIONS.ITEM_COGS: refers to variable port v_SUPPLY_COST_CL (variable ports are Tier 3)
+-- ERROR EXP_ITEM_CALCULATIONS.ITEM_GROSS_PROFIT: refers to variable port v_SUPPLY_COST_CL (variable ports are Tier 3)
+-- ERROR AGG_SUPPLIES_BY_PRODUCT: Aggregator transformation is not supported yet (Tier 2)
+-- depends_on: {{ ref('stg_customers') }}
+-- depends_on: {{ ref('stg_locations') }}
+-- depends_on: {{ ref('stg_orders') }}
+-- depends_on: {{ ref('stg_orders') }}
+-- depends_on: {{ ref('stg_order_items') }}
+-- depends_on: {{ ref('stg_products') }}
+-- depends_on: {{ ref('stg_supplies') }}
+-- depends_on: {{ ref('stg_locations') }}
+{% if execute %}{{ exceptions.raise_compiler_error("converter: model store_daily_kpis: AGG_BY_LOCATION_DAY: Aggregator transformation is not supported yet (Tier 2) (and 17 more); see conversion_report.md") }}{% endif %}
+select 1 as conversion_failed
