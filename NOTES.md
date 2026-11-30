@@ -1,0 +1,138 @@
+# NOTES
+
+Decisions, findings and mistakes, in order. This file feeds the README.
+
+## 2026-11-30: Review of the draft docs
+
+`CLAUDE.md` and `SPEC.md` were written with the help of an AI assistant before the first
+coding session and were treated as a draft to check, not as verified fact.
+
+How they were checked: a throwaway, read-only Python script (not committed) parsed
+`FLOWLINE_DEMO_JAFFLESHOP.xml` with `xml.etree` and listed, per mapping, the sources,
+targets, transformation types, instances, connectors and expressions. A second script
+checked each number and claim in SPEC section 2. The reference project's staging models
+and seed CSVs were read next to the XML.
+
+Findings:
+
+- **SPEC section 2 was accurate but incomplete.** Every count was correct (28 SQ, 25
+  Expression with 31 local variable ports, 16 Joiners: 10 Master Outer and 6 Normal, 15
+  Sorters without Distinct, 9 Aggregators, 2 Routers, 2 Unions, 1 Filter, the 13
+  functions). It did not say that:
+  - the staging mapping already contains a Joiner (`STG_SUPPLIES`) and a Router plus a
+    Union (`STG_LOCATIONS`), so "staging = Tier 1" was wrong: only 4 of the 6 staging
+    targets are Tier 1;
+  - the variable ports are split 29 (enriched) / 2 (core), and the 2 in core are
+    stateful and feed `ORDERS.CUSTOMER_ORDER_NUMBER`;
+  - `$$RUN_DATE` exists, `IIF` always has 3 arguments, and expressions contain CR/LF.
+  Found by counting transformation types per mapping instead of over the whole file.
+- **SPEC section 7.3 could not work as written.** "`EXCEPT` on the shared columns"
+  assumes the converted models and the reference share column names and meanings.
+  They do not: `ordered_at` vs `ORDERED_AT_DAY`, booleans vs 1/0 flags, and the XML
+  swaps cents and dollars. Found by putting the reference `stg_*.sql` models next to the
+  XML connectors for the same targets. Replaced by an explicit column map in the tests
+  plus asserted known differences.
+- **Unverified environment claims** in SPEC 2.3 (dbt and adapter versions) were checked
+  by building the reference (see below); they held.
+- CLAUDE.md said unsupported logic becomes a `-- TODO` comment; the decision is now a
+  report entry plus a compile error (see Decisions).
+
+## Decisions (2026-11-30)
+
+1. **Reproduce the XML faithfully.** The converter never "fixes" source logic. Suspected
+   traps are listed below; the end-to-end comparison asserts them as known differences.
+2. **Cast the final select to the target column types**, with a report warning when a
+   cast can lose data. Oracle `DATE` → `timestamp` (Oracle DATE carries time).
+   `varchar2` lengths are not enforced. DuckDB's `NUMBER(p,s)` cast rounding (positive,
+   negative, .5) must be verified by a test before relying on it. Intermediate ports are
+   not cast (high precision is off): listed risk.
+3. **Cast Source Qualifier outputs to the XML source types.**
+4. **Sorter pass-through is Tier 1.** `STG_SUPPLIES` (Joiner) and `STG_LOCATIONS`
+   (Router, Union) are expected loud failures until Tiers 2 and 3.
+5. **Failure scope:** a model fails only when an unsupported construct lies on the path
+   of a connected target column; unused ports produce warnings.
+6. **Input-side `ERROR(...)` defaults:** rows are not filtered; report a warning and
+   generate a dbt `not_null` test on that column.
+7. **Two-digit years (`YY`):** a test pins the century we assume; listed risk.
+8. **Division:** a DuckDB test checks that integer `/ 100` is not integer division.
+9. **Environment:** a fresh venv in this project with only `dbt-core`, `dbt-duckdb`,
+   `duckdb` and `pytest`, pinned in `requirements.txt`. The `dbt 2.0.13` package found
+   in another venv on this machine is not used.
+
+## Suspected traps in the XML (reproduced as they are)
+
+| Where | What | Effect against the reference |
+|---|---|---|
+| `m_FL_JS_STAGING_FULL`, connectors `SRT_ORDERS → STG_ORDERS` | `SUBTOTAL` (= `SUBTOTAL_IN/100`) goes to `SUBTOTAL_CENTS` and `SUBTOTAL_CENTS` (= raw cents) goes to `SUBTOTAL`; the same for `TAX_PAID` and `ORDER_TOTAL` | Cents and dollar columns swapped |
+| `m_FL_JS_STAGING_FULL`, connectors `EXP_PRODUCTS → STG_PRODUCTS` | `PRODUCT_PRICE` (= `PRICE/100`) goes to `PRODUCT_PRICE_CENTS`, and the reverse | Swapped |
+| `STG_ORDERS.TAX_PAID_CENTS` is `NUMBER(15,0)` | It receives dollars (for example 0.42) | Rounded to 0 by the target cast (report warning) |
+| `EXP_SUPPLIES.IS_PERISHABLE` | `IIF(PERISHABLE = 'Y' OR PERISHABLE = '1', 1, 0)`; the data holds `True`/`False` | Always 0 |
+| `m_FL_JS_MARTS_CORE`, `EXP_ORDERS_CALC` | Divides `SUBTOTAL_CENTS` (dollars after the swap) by 100 again | Amounts 100× too small |
+| `m_FL_JS_MARTS_CORE`, `EXP_CUSTOMER_ORDER_NUM` | **Unverified reading:** `v_PREV_CUSTOMER_ID` is assigned `CUSTOMER_ID` before `v_ORDER_SEQUENCE` compares them, so the comparison is always true and the sequence never resets per customer | Stateful: unsupported anyway (Tier 3) |
+| `EXP_PRODUCTS.IS_FOOD_ITEM` | `UPPER(LTRIM(RTRIM(TYPE))) = 'JAFFLE'` gives 1/0 | Reference has a case-sensitive boolean; same truth values on this data |
+
+## Environment and reference build
+
+Versions (pinned in `requirements.txt`): dbt-core 1.12.7, dbt-duckdb 1.11.1,
+duckdb 2.0.1, pytest 9.2.0, on Python 3.13.
+
+Reference: `dbt-labs/jaffle-shop` at commit `5beb145`, cloned next to this project in
+`../jaffle-shop`. Build (Git Bash, from this project's root):
+
+```
+export JAFFLE_DUCKDB="$(pwd -W)/reference/jaffle_shop.duckdb"
+OPTS="--project-dir ../jaffle-shop --profiles-dir reference --no-version-check"
+.venv/Scripts/dbt deps $OPTS
+.venv/Scripts/dbt seed --full-refresh --vars "load_source_data: true" $OPTS
+.venv/Scripts/dbt build $OPTS        # PASS=43, NO-OP=3 (saved queries), ERROR=0
+```
+
+Raw column types in DuckDB (they differ from the XML source definitions, which is why
+the Source Qualifier casts to the XML types):
+
+| Table | Rows | Columns |
+|---|---|---|
+| `raw.raw_customers` | 935 | id VARCHAR, name VARCHAR |
+| `raw.raw_items` | 90,900 | id, order_id, sku VARCHAR |
+| `raw.raw_orders` | 61,948 | id, customer VARCHAR, ordered_at TIMESTAMP, store_id VARCHAR, subtotal, tax_paid, order_total INTEGER |
+| `raw.raw_products` | 10 | sku, name, type VARCHAR, price INTEGER, description VARCHAR |
+| `raw.raw_stores` | 6 | id, name VARCHAR, opened_at TIMESTAMP, tax_rate DOUBLE |
+| `raw.raw_supplies` | 65 | id, name VARCHAR, cost INTEGER, **perishable BOOLEAN**, sku VARCHAR |
+
+No NULLs in the columns that carry `ERROR(...)` input defaults. Every supply SKU exists
+in products, so the Normal Joiner in `STG_SUPPLIES` drops no rows on this data.
+Casting `perishable` to `varchar` will give `'true'`/`'false'` (not checked yet);
+`IS_PERISHABLE` is 0 either way.
+
+## Verified: the failure guard (dbt-core 1.12.7)
+
+Throwaway dbt project with three models: `a_ok`, `b_fail` (raises), `c_downstream`
+(refs `b_fail`).
+
+- With `{% if execute %}{{ exceptions.raise_compiler_error("...") }}{% endif %}`:
+  `a_ok` OK, `b_fail` "Compilation Error ... converter: ...", `c_downstream` SKIP,
+  exit code 1.
+- Without the guard: "Encountered an error: Compilation Error" while parsing, nothing
+  runs, exit code 2.
+
+So the guard is required.
+
+## Risks (for the README)
+
+- Master/detail direction in outer joins; NULL keys in joins.
+- Router groups that overlap, NULL in router conditions.
+- Aggregator "last row" ports.
+- Port-level precision/scale not applied (high precision off; unverified semantics).
+- Two-digit year century in `TO_DATE(..., 'YY')`.
+- Division semantics.
+- Input `ERROR(...)` defaults reject NULL rows in Informatica; we keep them and test.
+- Reference project mismatch, in structure and in logic.
+
+## Mistakes
+
+- (Claude, analysis) A first check of "supply SKUs missing from products" reported all
+  of them missing. Cause: CRLF line endings in `raw_products.csv`. Found because the
+  result contradicted the join row counts; fixed by stripping `\r`.
+- (Claude, analysis) Tried to check DuckDB semantics with an existing venv that had no
+  `duckdb`; the checks were deferred instead of assumed.
+- (Claude, step 0) duckdb 2.0 removed `fetchone()` on relations; use `fetchall()`.

@@ -29,8 +29,26 @@ ports), Joiner (16: 10 Master Outer, 6 Normal), Sorter (15, none with Distinct),
 Aggregator (9), Router (2), Union as Custom Transformation `pmuniontrans` (2), Filter (1).
 No SQL overrides, no Lookup, no Update Strategy.
 
+Per mapping (checked programmatically against the XML):
+
+| Mapping | Instances (src / transf / tgt) | Connectors | Transformations |
+|---|---|---|---|
+| `m_FL_JS_STAGING_FULL` | 7 / 24 / 6 | 165 | SQ 7, Expression 8, Sorter 6, Joiner 1 (Normal), Router 1, Union 1 |
+| `m_FL_JS_MARTS_CORE` | 12 / 29 / 5 | 277 | SQ 12, Joiner 7, Aggregator 4, Expression 4, Sorter 2 |
+| `m_FL_JS_MARTS_ENRICHED` | 9 / 45 / 5 | 624 | Expression 13, SQ 9, Joiner 8, Sorter 7, Aggregator 5, Router 1, Union 1, Filter 1 |
+
+- The **staging** mapping is not trivial: `STG_SUPPLIES` goes through a Joiner and
+  `STG_LOCATIONS` through a Router and a Union.
+- Local variable ports: 29 in the enriched mapping, **2 in the core mapping**
+  (`EXP_CUSTOMER_ORDER_NUM`, self-referencing, therefore stateful; it feeds
+  `ORDERS.CUSTOMER_ORDER_NUMBER`).
+- One mapping parameter, `$$RUN_DATE` (date/time, default `12/31/2025 00:00:00`), used in
+  the enriched mapping.
+
 Expression functions used: IIF, ISNULL, SUM, MAX, MIN, COUNT, TRUNC, UPPER, LTRIM,
-RTRIM, DATE_DIFF, TO_DATE, TO_CHAR.
+RTRIM, DATE_DIFF, TO_DATE, TO_CHAR. `IIF` always has 3 arguments, `COUNT(*)` occurs,
+no conditional aggregate (`SUM(x, cond)`), no `||`, `!=` or `<>`. Some expressions
+contain CR/LF.
 
 ### 2.2 How the XML is structured (findings)
 
@@ -47,8 +65,15 @@ RTRIM, DATE_DIFF, TO_DATE, TO_CHAR.
 - **A table that is a target in one mapping and a source in another** (all `STG_*`)
   becomes a `ref()`, not a `source()`.
 - **Session settings are ignored** (`SESSIONEXTENSION`, connections, partitions, bulk
-  load, reject files). A target `Pre SQL` of `TRUNCATE TABLE` means a full reload on
-  every run, so every model is materialized as `table`.
+  load, reject files). A target `Pre SQL` of `TRUNCATE TABLE` (a `TABLEATTRIBUTE` of
+  the target `INSTANCE`) means a full reload on every run, so every model is
+  materialized as `table`. Two session settings still matter for semantics and are
+  documented, not translated: `Enable high precision = NO` and the `DateTime Format
+  String`.
+- **The XML's logic differs from the reference project.** Examples: connectors swap the
+  cents and dollar columns of `STG_ORDERS` and `STG_PRODUCTS`; `IS_PERISHABLE` tests
+  for `'Y'`/`'1'` while the data holds `True`/`False`. The converter reproduces the XML
+  as it is (see `NOTES.md`, "Suspected traps").
 
 ### 2.3 Reference project
 
@@ -56,19 +81,16 @@ The task links to `jaffle_shop_duckdb`, but that project only has customers, ord
 payments. The XML matches the newer **`dbt-labs/jaffle-shop`** (customers, orders, order
 items, products, supplies, stores). I compare against that one, run on DuckDB:
 
-```
-pip install dbt-duckdb
-git clone https://github.com/dbt-labs/jaffle-shop.git
-# profiles.yml: profile "default", type duckdb, path jaffle_shop.duckdb
-dbt deps --no-version-check
-dbt seed --full-refresh --vars "load_source_data: true" --no-version-check
-dbt build --no-version-check
-```
+The exact commands are in `NOTES.md`. In short: the project venv (`requirements.txt`),
+the profile in `reference/profiles.yml`, then `dbt deps`, `dbt seed --full-refresh
+--vars "load_source_data: true"` and `dbt build`, all with `--no-version-check`.
 
-`--no-version-check` is needed because the project declares dbt >= 2.0; it runs on
-dbt-core 1.12 with dbt-duckdb 1.11. Raw data lands in schema `raw` with the same table
-names as the XML sources (`raw_customers`, `raw_items`, ...). Reference models land in
-schema `main`.
+Verified: `--no-version-check` is needed because the project declares dbt >= 2.0; it
+builds on dbt-core 1.12.7 with dbt-duckdb 1.11.1 and duckdb 2.0.1. Raw data lands in
+schema `raw` with the same table names as the XML sources (`raw_customers`,
+`raw_items`, ...); reference models land in schema `main` (staging as views, marts as
+tables). The raw column types differ from the XML: money is `INTEGER` cents,
+`raw_supplies.perishable` is `BOOLEAN`, `raw_stores.tax_rate` is `DOUBLE`.
 
 ## 3. Approach
 
@@ -85,8 +107,17 @@ schema `main`.
 5. **References:** a table written by another mapping in the export → `{{ ref('<model>') }}`;
    otherwise → `{{ source('<owner>', '<table>') }}` and an entry in `sources.yml`
    (owner `RAW` → source `raw`).
-6. **Report**: every unsupported construct becomes a `-- TODO(converter): ...` comment in
-   the SQL and a line in `conversion_report.md`. The tool never drops logic silently.
+6. **Report and fail loudly.** Every unsupported construct becomes a line in
+   `conversion_report.md`. If it lies on the path of a connected target column, the
+   model also fails to compile, through
+   `{% if execute %}{{ exceptions.raise_compiler_error("converter: <reason>") }}{% endif %}`
+   (the `execute` guard keeps the failure to that model and its downstream models).
+   If it feeds no connected column, it is a warning only. The tool never drops logic
+   silently and never "fixes" the source logic.
+7. **Types.** Source Qualifier outputs are cast to the XML source types and the final
+   select to the XML target types (Oracle `DATE` → `timestamp`, `NUMBER(p,s)` →
+   `decimal(p,s)`, `varchar2` lengths not enforced), with a report warning when a cast
+   can lose data. Intermediate ports are not cast.
 
 **Decision: SQL dialect.** DuckDB, with the dialect-specific pieces (date functions,
 `any_value`) in one module. Reason: one place to change for another warehouse, without
@@ -96,15 +127,24 @@ building a full abstraction in four hours.
 
 | Transformation | dbt / SQL | Notes |
 |---|---|---|
-| Source Qualifier | `select <connected fields> from source/ref` | Honour `Select Distinct`, `Source Filter`. SQL override → copy as-is with TODO. |
-| Expression | `select <passthrough>, <translated expr> as <port>` | Inline local variable ports into the output expressions in port order. A variable that refers to itself or to a later port is stateful (previous row) → unsupported, TODO. |
+| Source Qualifier | `select <connected fields> from source/ref` | Honour `Select Distinct`, `Source Filter`. SQL override → unsupported. Outputs cast to the source field types. |
+| Expression | `select <passthrough>, <translated expr> as <port>` | Inline local variable ports into the output expressions in port order. A variable that refers to itself or to a later port is stateful (previous row) → unsupported. An input-side `ERROR(...)` default → warning plus a `not_null` test. |
 | Filter | `where <condition>` | A NULL condition is FALSE in Informatica, as in SQL. |
 | Joiner | `inner` / `left` / `full` join | Master ports have `MASTER` in `PORTTYPE`. Normal = inner. **Master Outer = keep all detail rows → `detail left join master`** (per the Informatica Transformation Guide). Detail Outer = `master left join detail`. Full Outer = `full join`. |
 | Aggregator | `group by` the `GROUPBY` ports | **Decision:** output ports that are neither group-by nor aggregate (Informatica returns the last row) → `any_value()` plus a warning. Conditional aggregate `SUM(x, cond)` → `sum(case when cond then x end)`. |
 | Sorter | dropped | Order has no meaning in a table. If `Distinct = YES` → `select distinct`. |
 | Router | one CTE per output group with `where <group condition>` | Groups are **not** exclusive: a row goes to every group whose condition is true. DEFAULT group: `not coalesce(c1, false) and not coalesce(c2, false) ...`. |
 | Union (`pmuniontrans`) | `union all` of the input groups | Map columns by port name, not by position. |
-| Anything else (Lookup, Update Strategy, Sequence Generator, Normalizer, ...) | TODO + report | Not in the sample. |
+| Anything else (Lookup, Update Strategy, Sequence Generator, Normalizer, ...) | unsupported (report + compile error) | Not in the sample. |
+
+**Tiers.** The converter is built and tested in this order; until a tier is done, its
+constructs are unsupported and fail loudly.
+
+| Tier | Constructs | Sample targets it completes |
+|---|---|---|
+| 1 | Parser, graph, Source Qualifier, Expression without variable ports, Filter, Sorter (pass-through / distinct), connector renames, `source()`/`ref()`, casts | `STG_CUSTOMERS`, `STG_ORDERS`, `STG_ORDER_ITEMS`, `STG_PRODUCTS` |
+| 2 | Joiner, Aggregator (synthetic fixtures first) | `STG_SUPPLIES`, core marts (except columns that need Tier 3) |
+| 3 | Router, Union, local variable ports, `$$` parameters | `STG_LOCATIONS`, enriched marts |
 
 ## 5. Expression translation
 
@@ -123,7 +163,9 @@ translator receives the port datatypes, because some functions depend on them.
 | `LTRIM`, `RTRIM`, `UPPER`, `SUM`, `MAX`, `MIN`, `COUNT` | same name |
 | `!=`, `<>` | `<>` |
 | `\|\|`, string literals in single quotes, `NULL` | unchanged |
-| unknown function | parse error → TODO + report |
+| unknown function | parse error → unsupported (report + compile error) |
+| `a / b` | must be non-integer division in DuckDB (checked by a test) |
+| format `YY` (two-digit year) | assumed century must be covered by a test; listed risk |
 
 ## 6. Output
 
@@ -135,7 +177,8 @@ out/
     m_fl_js_staging_full/    stg_customers.sql ...
     m_fl_js_marts_core/      customers.sql ...
     m_fl_js_marts_enriched/  customer_360.sql ...
-  conversion_report.md     per model: supported, warnings, TODOs
+    <mapping folder>/schema.yml  generated not_null tests (input ports with ERROR() defaults)
+  conversion_report.md     per model: supported, warnings, unsupported constructs
 ```
 
 **Decision: one folder per mapping**, and each model starts with a comment naming the
@@ -155,18 +198,26 @@ Model names: lower-case target names. All models materialized as `table`.
 3. **End-to-end:** convert the sample, build the generated project against the
    jaffle-shop DuckDB file in schema `converted` (so the reference in `main` is not
    overwritten), and compare each staging model and core mart with the reference:
-   row counts, then `EXCEPT` in both directions on the shared columns. The enriched
+   row counts, then `EXCEPT` in both directions. Comparing "shared columns" by name
+   does not work: column names, types and meanings differ (`ordered_at` vs
+   `ORDERED_AT_DAY`, booleans vs 1/0 flags, swapped cents and dollars). The test suite
+   therefore holds an explicit column map per model (test code, never converter code)
+   and asserts the known differences listed in `NOTES.md` as differences. Models that
+   need a later tier are asserted to fail with the converter's error. The enriched
    marts have no reference model: only check that they build.
 4. **Anti-hard-coding check:** change the sample XML (for example a filter condition or
    a join type) and assert that the generated SQL changes accordingly.
+5. **DuckDB semantics checks:** `NUMBER(p,s)` cast rounding (positive, negative, .5),
+   integer `/ 100` is not integer division, two-digit year century.
 
 ## 8. Acceptance criteria
 
 - One command converts the sample export and writes the dbt project and the report.
 - All generated models compile and run on DuckDB.
-- Staging models and core marts match the reference on the shared columns, or every
-  difference is explained in the README.
-- Every unsupported construct appears in the report and as a TODO in the SQL.
+- Staging models and core marts match the reference through the column map, or every
+  difference is asserted by a test and explained in the README.
+- Every unsupported construct appears in the report; on a connected path it also makes
+  the model fail to compile.
 - No jaffle shop SQL is hard-coded anywhere.
 - Tests pass with one command.
 
@@ -177,4 +228,11 @@ Model names: lower-case target names. All models materialized as `table`.
 - Aggregator ports with "last row" semantics.
 - Date functions and format strings between Informatica/Oracle and DuckDB.
 - Type and naming differences (Oracle NUMBER/VARCHAR2 vs DuckDB, upper-case names).
-- Reference project mismatch: the task links to a project that does not match the XML.
+- Reference project mismatch: the task links to a project that does not match the XML,
+  and the matching project's logic differs from the XML's logic.
+- Port-level precision and scale are not applied (high precision is off; exact
+  semantics unverified).
+- Two-digit year (`YY`) century in `TO_DATE`.
+- Division semantics (integer vs non-integer).
+- Input ports with `ERROR(...)` defaults reject NULL rows in Informatica; the SQL keeps
+  them and a `not_null` test reports them.
