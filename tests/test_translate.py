@@ -1,5 +1,7 @@
 """Tests for converter.translate: Informatica expression tree to DuckDB SQL."""
 
+import re
+
 import pytest
 
 from converter.expressions import parse_expression
@@ -150,3 +152,62 @@ def test_sample_ordered_at_day_expression():
 def test_unsupported_constructs_raise(text, message):
     with pytest.raises(Unsupported, match=message.replace("$", r"\$").replace("+", r"\+")):
         v(text)
+
+
+# --- aggregate mode (Aggregator ports) -------------------------------------------
+
+from converter.translate import has_aggregate  # noqa: E402
+
+INNER = {"N": ("u.n", "decimal"), "S": ("u.s", "string"), "DT": ("u.dt", "date/time"), "G": ("u.g", "string")}
+
+
+def outer(name):
+    """Outside an aggregate call only group-by ports may be referenced."""
+    if name == "G":
+        return INNER[name]
+    raise Unsupported(f"refers to non-group-by port {name} outside an aggregate")
+
+
+def a(text):
+    return value_sql(parse_expression(text), outer, inner=lambda n: INNER[n])
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("SUM(N)", ("sum(u.n)", "number")),
+        ("SUM(N * 2)", ("sum(u.n * 2)", "number")),
+        ("SUM(N) / COUNT(N)", ("sum(u.n) / count(u.n)", "number")),
+        ("COUNT(*)", ("count(*)", "number")),
+        ("COUNT(S)", ("count(u.s)", "number")),
+        ("MIN(S)", ("min(u.s)", "string")),
+        ("MAX(DT)", ("max(u.dt)", "date")),
+        ("SUM(IIF(S = 'HIGH', 1, 0))", ("sum(case when u.s = 'HIGH' then 1 else 0 end)", "number")),
+        ("IIF(COUNT(N) > 1, 'many', G)", ("case when count(u.n) > 1 then 'many' else u.g end", "string")),
+    ],
+)
+def test_aggregate_expressions(text, expected):
+    assert a(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ("SUM(N) + N", "outside an aggregate"),
+        ("SUM(MAX(N))", "nested"),
+        ("SUM(N, N > 0)", "conditional"),
+        ("COUNT(N, N > 0)", "conditional"),
+        ("AVG(N)", "AVG"),
+        ("SUM(S)", "SUM expects number"),
+        ("MIN(*)", "only valid in COUNT"),
+    ],
+)
+def test_unsupported_aggregate_expressions(text, message):
+    with pytest.raises(Unsupported, match=re.escape(message)):
+        a(text)
+
+
+def test_has_aggregate():
+    assert has_aggregate(parse_expression("IIF(G = 'x', SUM(N), 0)"))
+    assert has_aggregate(parse_expression("count(*)"))
+    assert not has_aggregate(parse_expression("UPPER(G) || 'x'"))

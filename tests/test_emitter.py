@@ -77,3 +77,19 @@ def test_refuses_a_non_empty_directory_it_did_not_create(tmp_path):
 def test_project_name(folder_name, expected):
     assert project_name(folder_name) == expected
 
+
+
+def test_singular_tests_are_written_and_replaced_on_rerun(tmp_path):
+    from tests.test_aggregator import agg_folder
+
+    out = write(tmp_path, agg_folder())
+    names = sorted(p.name for p in (out / "tests").glob("*.sql"))
+    assert names == [
+        "tgt_agg__agg_x__const__single_value_per_group.sql",
+        "tgt_agg__agg_x__grp__group_key_not_null.sql",
+        "tgt_agg__agg_x__varying__single_value_per_group.sql",
+    ]
+    assert 'test-paths: ["tests"]' in (out / "dbt_project.yml").read_text()
+    (out / "tests" / "stale.sql").write_text("select 1")
+    write(tmp_path, agg_folder())
+    assert not (out / "tests" / "stale.sql").exists()

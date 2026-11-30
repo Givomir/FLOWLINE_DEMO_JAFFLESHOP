@@ -35,6 +35,7 @@ def write_project(folder: Folder, models: list[Model], issues: list[Issue], out_
         "config-version: 2\n"
         f"profile: {name}\n"
         'model-paths: ["models"]\n'
+        'test-paths: ["tests"]\n'
         "\n"
         "models:\n"
         f"  {name}:\n"
@@ -55,6 +56,11 @@ def write_project(folder: Folder, models: list[Model], issues: list[Issue], out_
         tested = [m for m in group if m.not_null]
         if tested:
             (directory / "schema.yml").write_text(_schema_yml(tested), encoding="utf-8")
+    tests_dir = out_dir / "tests"
+    tests_dir.mkdir()
+    for m in models:  # singular tests return failing rows; failed models have none
+        for test_name, sql in m.singular_tests:
+            (tests_dir / f"{test_name}.sql").write_text(sql, encoding="utf-8")
     (out_dir / "conversion_report.md").write_text(_report(folder, models, issues, source_name), encoding="utf-8")
 
 
@@ -63,7 +69,7 @@ def _prepare(out_dir: Path) -> None:
     if out_dir.exists() and any(out_dir.iterdir()):
         if not (out_dir / MARKER).exists():
             raise OutputError(f"{out_dir} is not empty and was not created by the converter")
-        for item in ("models", "dbt_project.yml", "conversion_report.md"):
+        for item in ("models", "tests", "dbt_project.yml", "conversion_report.md"):
             path = out_dir / item
             if path.is_dir():
                 shutil.rmtree(path)

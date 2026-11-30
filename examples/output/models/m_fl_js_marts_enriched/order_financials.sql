@@ -12,10 +12,8 @@
 -- ERROR EXP_ORDER_FINANCIALS.DRINK_ITEM_LINES: refers to variable port v_DRINK_ITEM_LINES_CL (variable ports are Tier 3)
 -- ERROR EXP_ORDER_FINANCIALS.FOOD_SHARE_OF_LINES: refers to variable port v_ITEM_LINES_CL (variable ports are Tier 3)
 -- ERROR EXP_ORDER_FINANCIALS.DRINK_SHARE_OF_LINES: refers to variable port v_ITEM_LINES_CL (variable ports are Tier 3)
--- ERROR AGG_ITEMS_BY_ORDER: Aggregator transformation is not supported yet (Tier 2)
 -- ERROR EXP_ITEM_CALCULATIONS.ITEM_COGS: refers to variable port v_SUPPLY_COST_CL (variable ports are Tier 3)
 -- ERROR EXP_ITEM_CALCULATIONS.ITEM_GROSS_PROFIT: refers to variable port v_SUPPLY_COST_CL (variable ports are Tier 3)
--- ERROR AGG_SUPPLIES_BY_PRODUCT: Aggregator transformation is not supported yet (Tier 2)
 -- depends_on: {{ ref('stg_customers') }}
 -- depends_on: {{ ref('stg_locations') }}
 -- depends_on: {{ ref('stg_orders') }}
@@ -23,5 +21,5 @@
 -- depends_on: {{ ref('stg_order_items') }}
 -- depends_on: {{ ref('stg_products') }}
 -- depends_on: {{ ref('stg_supplies') }}
-{% if execute %}{{ exceptions.raise_compiler_error("converter: model order_financials: UN_ORDER_BANDS: Custom Transformation (pmuniontrans) transformation is not supported yet (Tier 3) (and 15 more); see conversion_report.md") }}{% endif %}
+{% if execute %}{{ exceptions.raise_compiler_error("converter: model order_financials: UN_ORDER_BANDS: Custom Transformation (pmuniontrans) transformation is not supported yet (Tier 3) (and 13 more); see conversion_report.md") }}{% endif %}
 select 1 as conversion_failed

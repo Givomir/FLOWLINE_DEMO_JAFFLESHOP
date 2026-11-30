@@ -33,7 +33,7 @@ def test_converts_the_sample(tmp_path, capsys):
 
 def test_unsupported_models_make_the_exit_code_1_by_default(tmp_path, capsys):
     assert main([str(SAMPLE), "--out", str(tmp_path / "out")]) == 1
-    assert "9 failed" in capsys.readouterr().out
+    assert "7 failed" in capsys.readouterr().out
 
 
 def test_unsafe_output_directory_exits_with_2(tmp_path, capsys):

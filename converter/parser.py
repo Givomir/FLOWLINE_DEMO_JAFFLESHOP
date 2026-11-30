@@ -87,6 +87,7 @@ def _transformation(el: ET.Element) -> Transformation:
             scale=_int(f, "SCALE"),
             expression=f.get("EXPRESSION") or None,
             default_value=f.get("DEFAULTVALUE") or None,
+            expression_type=f.get("EXPRESSIONTYPE") or None,
         )
         for f in el.findall("TRANSFORMFIELD")
     )

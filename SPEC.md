@@ -131,7 +131,7 @@ building a full abstraction in four hours.
 | Expression | `select <passthrough>, <translated expr> as <port>` | Inline local variable ports into the output expressions in port order. A variable that refers to itself or to a later port is stateful (previous row) → unsupported. An input-side `ERROR(...)` default → warning plus a `not_null` test. |
 | Filter | `where <condition>` | A NULL condition is FALSE in Informatica, as in SQL. |
 | Joiner | `inner` / `left` / `full` join | Master ports have `MASTER` in `PORTTYPE`. Normal = inner. **Master Outer = keep all detail rows → `detail left join master`** (per the Informatica Transformation Guide). Detail Outer = `master left join detail`. Full Outer = `full join`. NULL keys never match; the two ports of a condition must have the same datatype, otherwise the model fails (PowerCenter 10.5 Transformation Guide, "Defining a Join Condition"). |
-| Aggregator | `group by` the `GROUPBY` ports | **Decision:** output ports that are neither group-by nor aggregate (Informatica returns the last row) → `any_value()` plus a warning. Conditional aggregate `SUM(x, cond)` → `sum(case when cond then x end)`. |
+| Aggregator | `group by` the `GROUPBY` ports | SUM, COUNT (incl. `COUNT(*)`), MIN, MAX, also inside expressions. Output ports that are neither group-by nor aggregate (Informatica returns the last row) → `any_value()` plus a warning plus a generated singular test that each group has one value. NULL group keys form no group in Informatica: SQL grouping is kept and a generated test checks the group-by inputs are never NULL. **Unsupported:** no group-by port, conditional aggregates `SUM(x, cond)`, nested aggregates, other aggregate functions, variable ports. |
 | Sorter | dropped | Order has no meaning in a table. If `Distinct = YES` → `select distinct`. |
 | Router | one CTE per output group with `where <group condition>` | Groups are **not** exclusive: a row goes to every group whose condition is true. DEFAULT group: `not coalesce(c1, false) and not coalesce(c2, false) ...`. |
 | Union (`pmuniontrans`) | `union all` of the input groups | Map columns by port name, not by position. |
@@ -143,7 +143,7 @@ constructs are unsupported and fail loudly.
 | Tier | Constructs | Sample targets it completes |
 |---|---|---|
 | 1 | Parser, graph, Source Qualifier, Expression without variable ports, Filter, Sorter (pass-through / distinct), connector renames, `source()`/`ref()`, casts | `STG_CUSTOMERS`, `STG_ORDERS`, `STG_ORDER_ITEMS`, `STG_PRODUCTS` |
-| 2 | Joiner, Aggregator (synthetic fixtures first) | `STG_SUPPLIES`, core marts (except columns that need Tier 3) |
+| 2 | Joiner, Aggregator (synthetic fixtures first) — done | `STG_SUPPLIES`, core `SUPPLIES`, `CUSTOMERS`, `ORDER_ITEMS` (core `ORDERS` needs a Tier 3 variable port) |
 | 3 | Router, Union, local variable ports, `$$` parameters | `STG_LOCATIONS`, enriched marts |
 
 ## 5. Expression translation

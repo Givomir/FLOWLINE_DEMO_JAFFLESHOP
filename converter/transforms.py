@@ -5,8 +5,8 @@ translated only for the ports that are demanded from it, so an unsupported const
 fails the model (report error plus a compile error in the SQL) only when it lies on the
 path of a connected column; elsewhere it is a warning.
 
-Supported: Source Qualifier, Expression (no variable ports), Filter, Sorter (Tier 1) and
-Joiner (Tier 2).
+Supported: Source Qualifier, Expression (no variable ports), Filter, Sorter (Tier 1),
+Joiner and Aggregator (Tier 2).
 """
 
 from __future__ import annotations
@@ -20,9 +20,9 @@ from converter.graph import Graph
 from converter.model import Folder, Instance, Mapping, Port, Transformation
 from converter.references import Ref, Source, TableRef, resolve_tables
 from converter.report import Issue, Unsupported
-from converter.translate import condition_sql, value_sql
+from converter.translate import condition_sql, has_aggregate, value_sql
 
-_TIERS = {"Aggregator": 2, "Router": 3, "Custom Transformation": 3}
+_TIERS = {"Router": 3, "Custom Transformation": 3}
 _PASS_THROUGH_TYPES = {"Source Qualifier", "Expression", "Filter", "Sorter"}
 # Join Type -> (first side, SQL join, second side); d = detail, m = master.
 # Master Outer keeps all detail rows, Detail Outer keeps all master rows (see NOTES.md).
@@ -43,6 +43,7 @@ class Model:
     sql: str
     issues: list[Issue]
     not_null: list[str]
+    singular_tests: list[tuple[str, str]] = field(default_factory=list)  # (name, SQL returning failing rows)
 
     @property
     def failed(self) -> bool:
@@ -73,6 +74,8 @@ class _Context:
     issues: list[Issue] = field(default_factory=list)
     ctes: dict[str, str] = field(default_factory=dict)
     not_null_candidates: list[tuple[str, str]] = field(default_factory=list)
+    # (test name suffix, instance whose CTE the query reads, query returning failing rows)
+    checks: list[tuple[str, str, str]] = field(default_factory=list)
 
     def warn(self, location: str, message: str) -> None:
         self.issues.append(Issue("warning", location, message))
@@ -130,9 +133,19 @@ def _convert_target(ctx: _Context, inst: Instance, writers: Counter) -> Model:
     not_null = _not_null_columns(ctx, inst)
     if _has_errors(ctx):
         sql = header + _failure_body(ctx, inst, name)
+        tests = []
     else:
         sql = header + _assemble(ctx, select, upstream[0])
-    return Model(name, ctx.mapping.name, table.name, inst.name, sql, ctx.issues, not_null)
+        tests = [(f"{name}__{suffix}", _check_sql(ctx, name, reads, query)) for suffix, reads, query in ctx.checks]
+    return Model(name, ctx.mapping.name, table.name, inst.name, sql, ctx.issues, not_null, tests)
+
+
+def _check_sql(ctx: _Context, model: str, reads: str, query: str) -> str:
+    """A singular dbt test: the model's CTEs up to `reads`, then a query returning failing rows."""
+    upstream = set(ctx.graph.upstream(reads))
+    ctes = [f"{ident(n)} as (\n{ctx.ctes[n]})" for n in ctx.graph.order() if n in ctx.ctes and n in upstream]
+    header = f"-- Generated test for model {model} (mapping {ctx.mapping.name}). Returns the failing rows.\n"
+    return header + "\nwith\n\n" + ",\n\n".join(ctes) + "\n\n" + query + "\n"
 
 
 def _has_errors(ctx: _Context) -> bool:
@@ -164,6 +177,8 @@ def _plan(ctx: _Context, inst: Instance, demanded: set[str]) -> set[str]:
             return inputs
         if kind == "Joiner":
             return _joiner(ctx, inst, definition, demanded)
+        if kind == "Aggregator":
+            return _aggregator(ctx, inst, definition, demanded)
         tier = _TIERS.get(kind)
         plan = f" yet (Tier {tier})" if tier else ""
         module = definition.attributes.get("Module Identifier")
@@ -218,6 +233,98 @@ def _joiner(ctx: _Context, inst: Instance, t: Transformation, demanded: set[str]
             _check_input_default(ctx, inst, p)
     ctx.ctes[inst.name] = _select_block(lines, from_)
     return inputs
+
+
+def _aggregator(ctx: _Context, inst: Instance, t: Transformation, demanded: set[str]) -> set[str]:
+    """Group by the GROUPBY ports; aggregate ports become SQL aggregates (see NOTES.md).
+
+    A port that is neither group-by nor aggregate returns the last row of the group in
+    Informatica: it becomes any_value() with a warning and a test that the group has a
+    single value. NULL group keys form no group in Informatica but one group in SQL: a
+    test checks there are none.
+    """
+    scope = t.attributes.get("Transformation Scope", "All Input")
+    if scope != "All Input":
+        raise Unsupported(f"Transformation Scope {scope!r} is not supported")
+    if any(p.port_type == "LOCAL VARIABLE" for p in t.ports):
+        raise Unsupported("variable ports in an Aggregator are not supported")
+    group_by = [p for p in t.ports if p.expression_type == "GROUPBY"]
+    if not group_by:
+        raise Unsupported("no group-by port: Informatica returns one row for all input rows; not supported")
+    upstream = ctx.graph.predecessors(inst.name)
+    if len(upstream) != 1:
+        raise Unsupported(f"Aggregator reads from several instances ({', '.join(upstream)}); not supported")
+    reads = ident(upstream[0])
+    group_names = {p.name for p in group_by}
+    group_columns = [ctx.column(inst.name, p.name) for p in group_by]
+    used = set(group_names)
+    ports = {p.name.upper(): p for p in t.ports}
+
+    def port_of(name: str) -> Port:
+        p = ports.get(name.upper())
+        if p is None:
+            raise Unsupported(f"unknown port {name}")
+        if "INPUT" not in p.port_type.split("/"):
+            raise Unsupported(f"refers to output port {p.name}")
+        return p
+
+    def inner(name: str) -> tuple[str, str]:
+        p = port_of(name)
+        sql = ctx.column(inst.name, p.name)
+        used.add(p.name)
+        return sql, p.datatype
+
+    def outer(name: str) -> tuple[str, str]:
+        p = port_of(name)
+        if p.name not in group_names:
+            raise Unsupported(f"refers to non-group-by port {p.name} outside an aggregate")
+        return inner(name)
+
+    lines = []
+    for p in t.ports:
+        if p.name not in demanded:
+            continue
+        try:
+            if "OUTPUT" not in p.port_type.split("/"):
+                raise Unsupported(f"port {p.name} is not an output port")
+            if p.name in group_names:
+                sql = ctx.column(inst.name, p.name)
+            else:
+                if p.port_type != "OUTPUT" and p.expression not in (None, p.name):
+                    raise Unsupported(f"input/output port {p.name} has an expression")
+                text = p.expression if p.port_type == "OUTPUT" else p.name
+                if not text:
+                    raise Unsupported(f"output port {p.name} has no expression")
+                tree = parse_expression(text)
+                if has_aggregate(tree):
+                    sql, _ = value_sql(tree, outer, inner=inner)
+                elif all(port_of(n).name in group_names for n in _names(tree)):
+                    sql, _ = value_sql(tree, outer)
+                else:
+                    value, _ = value_sql(tree, inner)
+                    sql = f"any_value({value})"
+                    ctx.warn(f"{inst.name}.{p.name}", "neither group-by nor aggregate: Informatica returns the last "
+                             "row of the group; converted to any_value() with a test that the group has one value")
+                    ctx.checks.append((
+                        f"{inst.name}__{p.name}__single_value_per_group".lower(), upstream[0],
+                        f"select {', '.join(group_columns)}\nfrom {reads}\ngroup by {', '.join(group_columns)}\n"
+                        f"having count(distinct {value}) + max(case when {value} is null then 1 else 0 end) > 1",
+                    ))
+        except Unsupported as e:
+            ctx.error(f"{inst.name}.{p.name}", str(e))
+            used |= _referenced_inputs(ctx, inst, t, p)
+            continue
+        lines.append(f"{sql} as {ident(p.name)}")
+    for p, column in zip(group_by, group_columns):
+        ctx.warn(f"{inst.name}.{p.name}", "Informatica does not create a group for a NULL group-by value; SQL "
+                 "makes one group of them. A test checks this input is never NULL")
+        ctx.checks.append((f"{inst.name}__{p.name}__group_key_not_null".lower(), upstream[0],
+                           f"select *\nfrom {reads}\nwhere {column} is null"))
+    for p in t.ports:
+        if p.name in used:
+            _check_input_default(ctx, inst, p)
+    ctx.ctes[inst.name] = _select_block(lines, f"from {reads}", group_by=group_columns)
+    return used
 
 
 def _join_keys(t: Transformation, master: set[str]) -> list[tuple[str, str]]:
@@ -474,12 +581,15 @@ def _is_pass_through(ctx: _Context, instance: str, port: str) -> bool:
     return p is not None and p.port_type == "INPUT/OUTPUT" and p.expression in (None, p.name)
 
 
-def _select_block(lines: list[str], from_: str, distinct: bool = False, where: str | None = None) -> str:
+def _select_block(lines: list[str], from_: str, distinct: bool = False, where: str | None = None,
+                  group_by: list[str] | None = None) -> str:
     out = "    select distinct\n" if distinct else "    select\n"
     out += ",\n".join(f"        {line}" for line in lines) + "\n"
     out += f"    {from_}\n"
     if where:
         out += f"    where {where}\n"
+    if group_by:
+        out += f"    group by {', '.join(group_by)}\n"
     return out
 
 

@@ -27,7 +27,10 @@ class TableDef:
 
 @dataclass(frozen=True)
 class Port:
-    """A TRANSFORMFIELD. Empty EXPRESSION and DEFAULTVALUE are stored as None."""
+    """A TRANSFORMFIELD. Empty EXPRESSION and DEFAULTVALUE are stored as None.
+
+    `expression_type` is EXPRESSIONTYPE as written (GROUPBY marks Aggregator group-by ports).
+    """
 
     name: str
     port_type: str
@@ -36,6 +39,7 @@ class Port:
     scale: int
     expression: str | None
     default_value: str | None
+    expression_type: str | None = None
 
 
 @dataclass(frozen=True)

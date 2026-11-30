@@ -27,9 +27,10 @@ pytestmark = [
     pytest.mark.skipif(not REFERENCE.exists(), reason="reference DuckDB not built (see NOTES.md)"),
 ]
 
-CONVERTED = ["stg_customers", "stg_order_items", "stg_orders", "stg_products", "stg_supplies", "products", "supplies"]
+CONVERTED = ["stg_customers", "stg_order_items", "stg_orders", "stg_products", "stg_supplies", "products", "supplies",
+             "customers", "order_items"]
 FAILED = [
-    "stg_locations", "customers", "orders", "order_items",
+    "stg_locations", "orders",
     "customer_360", "order_financials", "order_item_enriched", "product_daily_performance", "store_daily_kpis",
 ]
 
@@ -98,8 +99,13 @@ def test_converted_models_build_and_the_not_null_test_passes(build):
     statuses, _ = build
     for name in CONVERTED:
         assert statuses[name][0] == "success", name
-    tests = {k: v for k, v in statuses.items() if k.startswith("not_null_")}
-    assert tests == {"not_null_stg_order_items_order_id": ("pass", "")}
+    tests = {k: v[0] for k, v in statuses.items() if "not_null" in k}
+    assert tests == {
+        "not_null_stg_order_items_order_id": "pass",
+        # generated for the Aggregators: Informatica forms no group for a NULL group-by value
+        "customers__agg_orders_by_customer__customer_id__group_key_not_null": "pass",
+        "order_items__agg_supplies_by_product__product_id__group_key_not_null": "pass",
+    }
 
 
 @pytest.mark.parametrize("name", FAILED)
@@ -163,6 +169,34 @@ MAPS["stg_supplies"] = {
     ],
 }
 MAPS["supplies"] = MAPS["stg_supplies"]  # both marts are a copy of stg_supplies
+# Core customers: Aggregator by customer, then a Master Outer Join with customers as the
+# master side (customers without orders would be dropped; none in this data).
+MAPS["customers"] = {
+    "key": ("customer_id", "customer_id"),
+    "equal": [("customer_name", "customer_name"), ("lifetime_orders", "count_lifetime_orders"),
+              ("first_order_date", "first_ordered_at"), ("last_order_date", "last_ordered_at"),
+              ("customer_type", "customer_type")],
+    "known": [
+        ("lifetime_spend", "lifetime_spend * 100", "sums stg_orders.order_total, which holds cents (swap)"),
+        ("lifetime_spend_pretax", "lifetime_spend_pretax * 100", "sums stg_orders.subtotal: cents (swap)"),
+        ("lifetime_tax_paid", "lifetime_tax_paid * 100", "sums stg_orders.tax_paid: cents (swap)"),
+    ],
+}
+# Core order_items: Normal Joins to orders and products, Aggregator of supplies by
+# product, Master Outer Join with the items as the master side (items whose product has
+# no supplies would be dropped; none in this data). The reference has no product_type
+# and no has_perishable_supply.
+MAPS["order_items"] = {
+    "key": ("order_item_id", "order_item_id"),
+    "equal": [("order_id", "order_id"), ("product_id", "product_id"), ("ordered_at_day", "ordered_at"),
+              ("product_name", "product_name"), ("supply_cost_per_product", "supply_cost")],
+    "known": [
+        ("product_price", "product_price * 100", "stg_products.product_price holds cents (swap)"),
+        ("is_food_item", "case when is_food_item then 1 else 0 end", "1/0 instead of boolean"),
+        ("is_drink_item", "case when is_drink_item then 1 else 0 end", "1/0 instead of boolean"),
+        ("has_perishable_supply", "0", "no reference column; always 0 because is_perishable is"),
+    ],
+}
 
 
 def select(table, schema, key, columns):

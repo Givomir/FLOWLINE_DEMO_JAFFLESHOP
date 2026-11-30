@@ -296,10 +296,12 @@ directions. Column maps and known differences live in the test.
 | products (core) | 10 / 10 | as stg_products | as stg_products (both models are a copy of stg_products) |
 | stg_supplies | 65 / 65 | supply name and cost equal on key (supply_id, product_id) | reference has no join (ours: Normal Join to products, drops nothing on this data); `supply_cost_cents` has no reference column (= cost × 100); `is_perishable` always 0 vs a boolean; reference `supply_uuid` has no counterpart |
 | supplies (core) | 65 / 65 | as stg_supplies | as stg_supplies (both marts are a copy of stg_supplies) |
-| 9 failed models | — | converter error | each raises `converter: model <name>: ...` when compiled on its own; in `dbt build` 4 report it directly (stg_locations, customers, orders, order_items), 5 are skipped because an upstream failed |
+| customers (core) | 935 / 935 | id, name, lifetime orders, first and last order date, customer type equal | lifetime spend, pretax spend and tax are the reference × 100 (they sum stg_orders columns that hold cents after the swap) |
+| order_items (core) | 90,900 / 90,900 | ids, day, product name, supply cost per product equal | product price × 100 (swap); flags 1/0; `has_perishable_supply` always 0; `product_type` has no reference column |
+| 7 failed models | — | converter error | each raises `converter: model <name>: ...` when compiled on its own; in `dbt build` 2 report it directly (stg_locations, orders), 5 are skipped because an upstream failed |
 
-Updated after the Joiner (Tier 2, below): before it, `stg_supplies` failed and core
-`supplies` was skipped because of it.
+Updated after the Joiner and the Aggregator (Tier 2, below). The generated group-key
+`not_null` tests for the two Aggregators pass.
 
 - Every known difference is checked twice: the reference expression that reproduces our
   column must give 0 rows either way, and a naive same-name comparison must differ (so
@@ -380,6 +382,59 @@ Not fixed (listed for the author):
 - `tests/test_emitter.py` reuses builders from `tests/test_transforms.py`
   (test-to-test import).
 
+## Tier 2: Aggregator (2026-11-30)
+
+Sources (checked by the user against the documentation; my plan marked these as
+unverified because docs.informatica.com refused automated fetches):
+- PowerCenter 10.5.1 Transformation Language Reference, "Aggregate Functions and
+  Nulls": by default nulls are treated as NULL; an all-null group gives COUNT 0 and NULL
+  for the other aggregate functions; the Integration Service can be configured to treat
+  nulls as 0 (a server setting, not in the export: listed risk).
+- PowerCenter 10.5 Transformation Guide, "Group By Ports": "The Integration Service
+  typically returns the last row of each group (or the last row received)" and "If you
+  do not group values, the Integration Service returns one row for all input rows."
+- Developer Transformation Guide, "Group By Ports": the service "does not create a group
+  when a group by port contains null values". The PowerCenter page has a matching
+  "Default Values" subsection the user could not read in full.
+
+Decisions:
+- One CTE per Aggregator: `select … from <upstream> group by <group-by input columns>`.
+  Group-by ports are always read (they shape the groups), even when not demanded.
+- Port classes: group-by (`EXPRESSIONTYPE="GROUPBY"`, now parsed); aggregate (the
+  expression contains SUM, COUNT, MIN or MAX, including `SUM(A * B)`,
+  `SUM(A) / COUNT(A)`, `COUNT(*)`, `SUM(IIF(…))`); neither. Inside an aggregate call any
+  input port may be used; outside one only group-by ports, otherwise the model fails.
+- "Neither" ports: an expression over group-by ports only is emitted as is; anything
+  else becomes `any_value(…)` with a warning and a generated singular dbt test that
+  returns the groups with more than one value (NULL counts as a value). It proves
+  equivalence on the data it runs on, not in general. No such port in the sample.
+- NULL group keys: SQL makes one group, Informatica none. Not emulated silently: SQL
+  grouping is kept, a warning is reported per group-by port and a singular test returns
+  the input rows whose group-by value is NULL (it fails on the fixture's NULL keys and
+  passes on the sample).
+- Fails the model: no group-by port (one row for all input; empty-input behaviour
+  unknown), conditional aggregates `SUM(x, cond)`, nested aggregates, other aggregate
+  functions (AVG, MEDIAN, FIRST, LAST, …), variable ports in an Aggregator, a
+  `Transformation Scope` other than `All Input`, an Aggregator reading from several
+  instances. `Sorted Input` is ignored, as for the Joiner. Session setting
+  `Incremental Aggregation` is `NO` in all three sessions.
+- Singular tests are written to `tests/` of the generated project
+  (`<model>__<aggregator>__<port>__<check>.sql`): the model's CTEs up to the
+  Aggregator's input, then the query returning failing rows.
+- All 9 Aggregators in the sample have group-by ports and only single SUM/COUNT/MIN/MAX
+  outputs.
+- Result on the sample: core `customers` and `order_items` convert (9 of 16 models);
+  core `orders` still fails on the stateful variable port only.
+
+Findings in the XML (no effect on this data, so not visible in the comparison):
+- `JNR_CUSTOMERS_ORDERS` (core `customers`) is a Master Outer Join with the customers as
+  master: customers without orders would be dropped. The reference left-joins the
+  customers. Every customer has orders here.
+- `JNR_ADD_SUPPLY_COST` (core `order_items`) is a Master Outer Join with the order items
+  as master: items whose product has no supplies would be dropped, and a product with
+  supplies but no items would produce a row with NULL item columns. Every product has
+  supplies and is ordered here.
+
 ## Risks (for the README)
 
 - Master/detail direction in outer joins; NULL keys in joins.
@@ -390,6 +445,9 @@ Not fixed (listed for the author):
 - Division by zero: `inf` in DuckDB; Informatica's behaviour unverified.
 - `||` with NULL operands (unverified Informatica semantics).
 - Input `ERROR(...)` defaults reject NULL rows in Informatica; we keep them and test.
+- Aggregator: the Integration Service option to treat nulls as 0 in aggregates is not in
+  the export; NULL group keys (no group in Informatica, one in SQL; a test checks);
+  "neither" ports via `any_value()` (a test checks one value per group).
 - Reference project mismatch, in structure and in logic.
 
 ## Mistakes
@@ -429,6 +487,12 @@ Not fixed (listed for the author):
   `SQ_RAW_CUSTOMERS` legitimately produces that CTE name (now checks the `source()`
   call); the Joiner fixture helper sorted rows containing NULLs with `sorted()`, which
   raises in Python (now sorts by `repr`).
+- (User, Aggregator fixture; found by the user checking the documentation) The fixture
+  expectation "two rows with a NULL group key form one group" was the user's, and my
+  plan had accepted it as supported. The Developer Transformation Guide, "Group By
+  Ports", says the service does not create a group for NULL group-by values. Changed to:
+  keep SQL grouping, generate a test that the group-by inputs are never NULL, and make
+  the fixture's NULL keys fail that test.
 - (Claude, step 8) In the chat I first read core `supplies` as a failed model; it had
   converted and was only skipped by dbt because its upstream `stg_supplies` failed.
   Found by compiling it on its own, which succeeded.

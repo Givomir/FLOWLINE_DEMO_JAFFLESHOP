@@ -202,3 +202,11 @@ def test_sample_export_parses_completely():
     assert sum(len(m.instances) for m in folder.mappings.values()) == 142
     assert sum(len(m.connectors) for m in folder.mappings.values()) == 1066
     assert sum(len(m.transformations) for m in folder.mappings.values()) == 98
+
+
+def test_expression_type_marks_group_by_ports():
+    agg = parse_file(SAMPLE).mappings["m_FL_JS_MARTS_CORE"].transformations["AGG_ORDERS_BY_CUSTOMER"]
+    types = {p.name: p.expression_type for p in agg.ports}
+    assert types["CUSTOMER_ID"] == "GROUPBY"
+    assert types["LIFETIME_ORDERS"] == "GENERAL"
+    assert types["ORDER_ID"] is None  # input ports carry no EXPRESSIONTYPE

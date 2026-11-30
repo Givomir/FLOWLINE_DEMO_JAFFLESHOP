@@ -8,7 +8,11 @@ Every non-atomic operand is parenthesised, so the SQL means what the Informatica
 means regardless of SQL's own precedence (for example NOT binds tighter than `=` in
 Informatica but looser in SQL).
 
-Anything outside Tier 1 raises Unsupported with the reason.
+Aggregate functions are translated only in aggregate mode (an Aggregator port): names
+inside an aggregate call resolve through `inner` (any input port), names outside it
+through `resolve` (the Aggregator allows only group-by ports there).
+
+Anything unsupported raises Unsupported with the reason.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ _KINDS = {
     "date/time": "date",
 }
 _AGGREGATES = {"SUM", "MAX", "MIN", "COUNT", "AVG", "FIRST", "LAST", "MEDIAN", "PERCENTILE", "STDDEV", "VARIANCE"}
+_SUPPORTED_AGGREGATES = {"SUM", "MAX", "MIN", "COUNT"}
 _IIF_DEFAULTS = {"number": "0", "string": "''", "date": "null"}
 
 
@@ -40,10 +45,21 @@ class _Sql:
     atomic: bool = True
 
 
-def value_sql(node: Node, resolve: Resolver) -> tuple[str, str]:
-    """SQL for a port value, and its kind (never boolean)."""
-    sql = _Translator(resolve).value(node)
+def value_sql(node: Node, resolve: Resolver, inner: Resolver | None = None) -> tuple[str, str]:
+    """SQL for a port value, and its kind (never boolean). `inner` enables aggregate mode."""
+    sql = _Translator(resolve, inner).value(node)
     return sql.text, sql.kind
+
+
+def has_aggregate(node: Node) -> bool:
+    """Whether the expression contains an aggregate function call."""
+    if isinstance(node, Call):
+        return node.name in _AGGREGATES or any(has_aggregate(a) for a in node.args)
+    if isinstance(node, Unary):
+        return has_aggregate(node.operand)
+    if isinstance(node, Binary):
+        return has_aggregate(node.left) or has_aggregate(node.right)
+    return False
 
 
 def condition_sql(node: Node, resolve: Resolver) -> str:
@@ -52,8 +68,10 @@ def condition_sql(node: Node, resolve: Resolver) -> str:
 
 
 class _Translator:
-    def __init__(self, resolve: Resolver) -> None:
+    def __init__(self, resolve: Resolver, inner: Resolver | None = None) -> None:
         self.resolve = resolve
+        self.inner = inner
+        self.in_aggregate = False
 
     def value(self, node: Node) -> _Sql:
         sql = self.any(node)
@@ -77,7 +95,7 @@ class _Translator:
         if isinstance(node, Null):
             return _Sql("null", "null")
         if isinstance(node, Name):
-            sql, datatype = self.resolve(node.name)
+            sql, datatype = (self.inner if self.in_aggregate else self.resolve)(node.name)
             if datatype not in _KINDS:
                 raise Unsupported(f"port {node.name} has unsupported datatype {datatype}")
             return _Sql(sql, _KINDS[datatype])
@@ -117,7 +135,7 @@ class _Translator:
     def call(self, node: Call) -> _Sql:
         name, args = node.name, node.args
         if name in _AGGREGATES:
-            raise Unsupported(f"aggregate function {name} is only valid in an Aggregator (Tier 2)")
+            return self.aggregate(name, args)
         if name == "IIF":
             return self.iif(args)
         if name == "ISNULL":
@@ -146,6 +164,29 @@ class _Translator:
             _expect(sql, {"string"}, name)
             return _Sql(f"strptime({sql.text}, '{dialect.date_format(fmt.value)}')", "date")
         raise Unsupported(f"function {name} is not supported")
+
+    def aggregate(self, name: str, args: tuple[Node, ...]) -> _Sql:
+        """SUM, COUNT, MIN, MAX ignore NULLs, as SQL does (see NOTES.md for the citation)."""
+        if self.inner is None:
+            raise Unsupported(f"aggregate function {name} is only valid in an Aggregator")
+        if self.in_aggregate:
+            raise Unsupported(f"nested aggregate function {name} is not supported")
+        if name not in _SUPPORTED_AGGREGATES:
+            raise Unsupported(f"aggregate function {name} is not supported")
+        if len(args) == 2:
+            raise Unsupported(f"conditional aggregate {name}(value, condition) is not supported")
+        (x,) = _arity(name, args, 1)
+        if name == "COUNT" and isinstance(x, Star):
+            return _Sql("count(*)", "number")
+        self.in_aggregate = True
+        try:
+            sql = self.value(x)
+        finally:
+            self.in_aggregate = False
+        if name == "COUNT":
+            return _Sql(f"count({sql.text})", "number")
+        _expect(sql, {"number"} if name == "SUM" else {"number", "string", "date"}, name)
+        return _Sql(f"{name.lower()}({sql.text})", sql.kind)
 
     def iif(self, args: tuple[Node, ...]) -> _Sql:
         if len(args) not in (2, 3):

@@ -1,7 +1,7 @@
 # Conversion report
 
 Source: FLOWLINE_DEMO_JAFFLESHOP.xml, folder FLOWLINE_DEMO_JAFFLESHOP.
-Models: 16 (7 converted, 9 failed). Errors: 84. Warnings: 99.
+Models: 16 (9 converted, 7 failed). Errors: 69. Warnings: 118.
 
 A FAILED model raises a compile error in dbt; its file lists the reasons.
 
@@ -13,14 +13,14 @@ A FAILED model raises a compile error in dbt; its file lists the reasons.
 | stg_order_items | m_FL_JS_STAGING_FULL | STG_ORDER_ITEMS | converted with warnings | 0 | 1 | order_id |
 | stg_products | m_FL_JS_STAGING_FULL | STG_PRODUCTS | converted with warnings | 0 | 5 |  |
 | stg_supplies | m_FL_JS_STAGING_FULL | STG_SUPPLIES | converted with warnings | 0 | 4 |  |
-| customer_360 | m_FL_JS_MARTS_ENRICHED | CUSTOMER_360 | FAILED | 31 | 30 |  |
-| order_financials | m_FL_JS_MARTS_ENRICHED | ORDER_FINANCIALS | FAILED | 16 | 16 |  |
-| order_item_enriched | m_FL_JS_MARTS_ENRICHED | ORDER_ITEM_ENRICHED | FAILED | 7 | 4 |  |
-| product_daily_performance | m_FL_JS_MARTS_ENRICHED | PRODUCT_DAILY_PERFORMANCE | FAILED | 5 | 7 |  |
-| store_daily_kpis | m_FL_JS_MARTS_ENRICHED | STORE_DAILY_KPIS | FAILED | 18 | 20 |  |
-| customers | m_FL_JS_MARTS_CORE | CUSTOMERS | FAILED | 1 | 0 |  |
-| orders | m_FL_JS_MARTS_CORE | ORDERS | FAILED | 3 | 2 |  |
-| order_items | m_FL_JS_MARTS_CORE | ORDER_ITEMS | FAILED | 1 | 1 |  |
+| customer_360 | m_FL_JS_MARTS_ENRICHED | CUSTOMER_360 | FAILED | 28 | 33 |  |
+| order_financials | m_FL_JS_MARTS_ENRICHED | ORDER_FINANCIALS | FAILED | 14 | 18 |  |
+| order_item_enriched | m_FL_JS_MARTS_ENRICHED | ORDER_ITEM_ENRICHED | FAILED | 6 | 5 |  |
+| product_daily_performance | m_FL_JS_MARTS_ENRICHED | PRODUCT_DAILY_PERFORMANCE | FAILED | 3 | 12 |  |
+| store_daily_kpis | m_FL_JS_MARTS_ENRICHED | STORE_DAILY_KPIS | FAILED | 15 | 24 |  |
+| customers | m_FL_JS_MARTS_CORE | CUSTOMERS | converted with warnings | 0 | 1 |  |
+| orders | m_FL_JS_MARTS_CORE | ORDERS | FAILED | 1 | 4 |  |
+| order_items | m_FL_JS_MARTS_CORE | ORDER_ITEMS | converted with warnings | 0 | 2 |  |
 | products | m_FL_JS_MARTS_CORE | PRODUCTS | converted with warnings | 0 | 1 |  |
 | supplies | m_FL_JS_MARTS_CORE | SUPPLIES | converted | 0 | 0 |  |
 
@@ -93,7 +93,7 @@ None.
 - WARNING `EXP_CUSTOMER_METRICS.v_COGS_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_CUSTOMER_METRICS.v_PROFIT_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_CUSTOMER_METRICS.v_HIGH_VALUE_CL`: variable port not converted (not on the path of a connected column)
-- ERROR `AGGTRANS`: Aggregator transformation is not supported yet (Tier 2)
+- WARNING `AGGTRANS.CUSTOMER_ID`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
 - ERROR `UN_ORDER_BANDS`: Custom Transformation (pmuniontrans) transformation is not supported yet (Tier 3)
 - ERROR `RTR_ORDER_VALUE_BAND`: Router transformation is not supported yet (Tier 3)
 - ERROR `EXP_CUSTOMER_ORDER_NUM.CUSTOMER_ORDER_NUMBER`: refers to variable port v_ORDER_SEQUENCE (variable ports are Tier 3)
@@ -114,7 +114,7 @@ None.
 - WARNING `EXP_ORDER_FINANCIALS.v_ORDER_GROSS_PROFIT_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_ORDER_FINANCIALS.v_FOOD_ITEM_LINES_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_ORDER_FINANCIALS.v_DRINK_ITEM_LINES_CL`: variable port not converted (not on the path of a connected column)
-- ERROR `AGG_ITEMS_BY_ORDER`: Aggregator transformation is not supported yet (Tier 2)
+- WARNING `AGG_ITEMS_BY_ORDER.ORDER_ID`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
 - ERROR `EXP_ITEM_CALCULATIONS.ITEM_COGS`: refers to variable port v_SUPPLY_COST_CL (variable ports are Tier 3)
 - ERROR `EXP_ITEM_CALCULATIONS.ITEM_GROSS_PROFIT`: refers to variable port v_SUPPLY_COST_CL (variable ports are Tier 3)
 - WARNING `EXP_ITEM_CALCULATIONS.ITEM_GROSS_MARGIN_PCT`: not converted (not on the path of a connected column): refers to variable port v_MARGIN_CALC (variable ports are Tier 3)
@@ -125,7 +125,7 @@ None.
 - WARNING `EXP_ITEM_CALCULATIONS.v_SUPPLY_COST_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_ITEM_CALCULATIONS.v_HAS_PERISHABLE_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_ITEM_CALCULATIONS.v_MARGIN_CALC`: variable port not converted (not on the path of a connected column)
-- ERROR `AGG_SUPPLIES_BY_PRODUCT`: Aggregator transformation is not supported yet (Tier 2)
+- WARNING `AGG_SUPPLIES_BY_PRODUCT.PRODUCT_ID`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
 
 ## m_FL_JS_MARTS_ENRICHED / order_financials
 
@@ -149,7 +149,7 @@ None.
 - WARNING `EXP_ORDER_FINANCIALS.v_ORDER_GROSS_PROFIT_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_ORDER_FINANCIALS.v_FOOD_ITEM_LINES_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_ORDER_FINANCIALS.v_DRINK_ITEM_LINES_CL`: variable port not converted (not on the path of a connected column)
-- ERROR `AGG_ITEMS_BY_ORDER`: Aggregator transformation is not supported yet (Tier 2)
+- WARNING `AGG_ITEMS_BY_ORDER.ORDER_ID`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
 - ERROR `EXP_ITEM_CALCULATIONS.ITEM_COGS`: refers to variable port v_SUPPLY_COST_CL (variable ports are Tier 3)
 - ERROR `EXP_ITEM_CALCULATIONS.ITEM_GROSS_PROFIT`: refers to variable port v_SUPPLY_COST_CL (variable ports are Tier 3)
 - WARNING `EXP_ITEM_CALCULATIONS.ITEM_GROSS_MARGIN_PCT`: not converted (not on the path of a connected column): refers to variable port v_MARGIN_CALC (variable ports are Tier 3)
@@ -160,7 +160,7 @@ None.
 - WARNING `EXP_ITEM_CALCULATIONS.v_SUPPLY_COST_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_ITEM_CALCULATIONS.v_HAS_PERISHABLE_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_ITEM_CALCULATIONS.v_MARGIN_CALC`: variable port not converted (not on the path of a connected column)
-- ERROR `AGG_SUPPLIES_BY_PRODUCT`: Aggregator transformation is not supported yet (Tier 2)
+- WARNING `AGG_SUPPLIES_BY_PRODUCT.PRODUCT_ID`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
 
 ## m_FL_JS_MARTS_ENRICHED / order_item_enriched
 
@@ -174,11 +174,14 @@ None.
 - WARNING `EXP_ITEM_CALCULATIONS.v_SUPPLY_COST_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_ITEM_CALCULATIONS.v_HAS_PERISHABLE_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_ITEM_CALCULATIONS.v_MARGIN_CALC`: variable port not converted (not on the path of a connected column)
-- ERROR `AGG_SUPPLIES_BY_PRODUCT`: Aggregator transformation is not supported yet (Tier 2)
+- WARNING `AGG_SUPPLIES_BY_PRODUCT.PRODUCT_ID`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
 
 ## m_FL_JS_MARTS_ENRICHED / product_daily_performance
 
-- ERROR `AGG_BY_PRODUCT_DAY`: Aggregator transformation is not supported yet (Tier 2)
+- WARNING `AGG_BY_PRODUCT_DAY.PRODUCT_ID`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
+- WARNING `AGG_BY_PRODUCT_DAY.PRODUCT_NAME`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
+- WARNING `AGG_BY_PRODUCT_DAY.PRODUCT_TYPE`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
+- WARNING `AGG_BY_PRODUCT_DAY.ORDERED_AT_DAY`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
 - ERROR `EXP_ITEM_CALCULATIONS.ITEM_COGS`: refers to variable port v_SUPPLY_COST_CL (variable ports are Tier 3)
 - ERROR `EXP_ITEM_CALCULATIONS.ITEM_GROSS_PROFIT`: refers to variable port v_SUPPLY_COST_CL (variable ports are Tier 3)
 - ERROR `EXP_ITEM_CALCULATIONS.HAS_PERISHABLE_SUPPLY`: refers to variable port v_HAS_PERISHABLE_CL (variable ports are Tier 3)
@@ -189,11 +192,12 @@ None.
 - WARNING `EXP_ITEM_CALCULATIONS.v_SUPPLY_COST_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_ITEM_CALCULATIONS.v_HAS_PERISHABLE_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_ITEM_CALCULATIONS.v_MARGIN_CALC`: variable port not converted (not on the path of a connected column)
-- ERROR `AGG_SUPPLIES_BY_PRODUCT`: Aggregator transformation is not supported yet (Tier 2)
+- WARNING `AGG_SUPPLIES_BY_PRODUCT.PRODUCT_ID`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
 
 ## m_FL_JS_MARTS_ENRICHED / store_daily_kpis
 
-- ERROR `AGG_BY_LOCATION_DAY`: Aggregator transformation is not supported yet (Tier 2)
+- WARNING `AGG_BY_LOCATION_DAY.LOCATION_ID`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
+- WARNING `AGG_BY_LOCATION_DAY.ORDERED_AT_DAY`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
 - ERROR `EXP_MARK_FIRST_CUSTOMER.IS_FIRST_CUSTOMER`: refers to variable port v_IS_FIRST_CUSTOMER (variable ports are Tier 3)
 - WARNING `EXP_MARK_FIRST_CUSTOMER.v_PREV_LOCATION`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_MARK_FIRST_CUSTOMER.v_PREV_DAY`: variable port not converted (not on the path of a connected column)
@@ -219,7 +223,7 @@ None.
 - WARNING `EXP_ORDER_FINANCIALS.v_ORDER_GROSS_PROFIT_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_ORDER_FINANCIALS.v_FOOD_ITEM_LINES_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_ORDER_FINANCIALS.v_DRINK_ITEM_LINES_CL`: variable port not converted (not on the path of a connected column)
-- ERROR `AGG_ITEMS_BY_ORDER`: Aggregator transformation is not supported yet (Tier 2)
+- WARNING `AGG_ITEMS_BY_ORDER.ORDER_ID`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
 - ERROR `EXP_ITEM_CALCULATIONS.ITEM_COGS`: refers to variable port v_SUPPLY_COST_CL (variable ports are Tier 3)
 - ERROR `EXP_ITEM_CALCULATIONS.ITEM_GROSS_PROFIT`: refers to variable port v_SUPPLY_COST_CL (variable ports are Tier 3)
 - WARNING `EXP_ITEM_CALCULATIONS.ITEM_GROSS_MARGIN_PCT`: not converted (not on the path of a connected column): refers to variable port v_MARGIN_CALC (variable ports are Tier 3)
@@ -230,24 +234,24 @@ None.
 - WARNING `EXP_ITEM_CALCULATIONS.v_SUPPLY_COST_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_ITEM_CALCULATIONS.v_HAS_PERISHABLE_CL`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_ITEM_CALCULATIONS.v_MARGIN_CALC`: variable port not converted (not on the path of a connected column)
-- ERROR `AGG_SUPPLIES_BY_PRODUCT`: Aggregator transformation is not supported yet (Tier 2)
+- WARNING `AGG_SUPPLIES_BY_PRODUCT.PRODUCT_ID`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
 
 ## m_FL_JS_MARTS_CORE / customers
 
-- ERROR `AGG_ORDERS_BY_CUSTOMER`: Aggregator transformation is not supported yet (Tier 2)
+- WARNING `AGG_ORDERS_BY_CUSTOMER.CUSTOMER_ID`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
 
 ## m_FL_JS_MARTS_CORE / orders
 
 - ERROR `EXP_CUSTOMER_ORDER_NUM.CUSTOMER_ORDER_NUMBER`: refers to variable port v_ORDER_SEQUENCE (variable ports are Tier 3)
 - WARNING `EXP_CUSTOMER_ORDER_NUM.v_PREV_CUSTOMER_ID`: variable port not converted (not on the path of a connected column)
 - WARNING `EXP_CUSTOMER_ORDER_NUM.v_ORDER_SEQUENCE`: variable port not converted (not on the path of a connected column)
-- ERROR `AGG_ITEMS_BY_ORDER`: Aggregator transformation is not supported yet (Tier 2)
-- ERROR `AGG_SUPPLIES_BY_PRODUCT2`: Aggregator transformation is not supported yet (Tier 2)
+- WARNING `AGG_ITEMS_BY_ORDER.ORDER_ID`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
+- WARNING `AGG_SUPPLIES_BY_PRODUCT2.PRODUCT_ID`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
 
 ## m_FL_JS_MARTS_CORE / order_items
 
 - WARNING `EXP_ORDER_ITEMS_CALC`: output default values apply only on transformation errors and are not translated: SUPPLY_COST_PER_PRODUCT=NULL, HAS_PERISHABLE_SUPPLY=NULL
-- ERROR `AGG_SUPPLIES_BY_PRODUCT`: Aggregator transformation is not supported yet (Tier 2)
+- WARNING `AGG_SUPPLIES_BY_PRODUCT.PRODUCT_ID`: Informatica does not create a group for a NULL group-by value; SQL makes one group of them. A test checks this input is never NULL
 
 ## m_FL_JS_MARTS_CORE / products
 

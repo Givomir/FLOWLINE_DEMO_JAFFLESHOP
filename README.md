@@ -6,16 +6,16 @@ A deterministic Python tool that reads an Informatica PowerCenter repository exp
 (`FLOWLINE_DEMO_JAFFLESHOP.xml`, one folder, three mappings, 16 targets) and writes a
 dbt project for DuckDB: one model per target, one CTE per mapping instance, plus
 `sources.yml`, `not_null` tests and `conversion_report.md`. It supports Source
-Qualifier, Expression (without variable ports), Filter, Sorter and Joiner. Anything else
+Qualifier, Expression (without variable ports), Filter, Sorter, Joiner and Aggregator. Anything else
 on the path of a connected target column is listed in the report and makes the model
 fail to compile in dbt; nothing is dropped silently. The source logic is reproduced as
-it is, including what looks like mistakes in the XML. 7 of 16 models convert; they were
+it is, including what looks like mistakes in the XML. 9 of 16 models convert; they were
 built with dbt and compared with the `dbt-labs/jaffle-shop` reference.
 
 The generated output for the sample is committed in [examples/output/](examples/output/)
 (models and [conversion_report.md](examples/output/conversion_report.md)).
 
-### Results (latest run: 235 tests passed)
+### Results (latest run: 269 tests passed)
 
 Comparison: row counts plus `EXCEPT ALL` in both directions, built into schema
 `converted` of the reference DuckDB (`tests/test_end_to_end.py`).
@@ -29,7 +29,12 @@ Comparison: row counts plus `EXCEPT ALL` in both directions, built into schema
 | stg_supplies | 65 / 65 | name and cost equal on (`supply_id`, `product_id`) | reference has no join (ours: Normal Join, drops nothing here); `supply_cost_cents` has no reference column; `is_perishable` always 0; reference `supply_uuid` has no counterpart |
 | products (core) | 10 / 10 | as stg_products | as stg_products |
 | supplies (core) | 65 / 65 | as stg_supplies | as stg_supplies |
-| 9 other models | — | fail loudly | each raises `converter: model <name>: …` in dbt (see Scope) |
+| customers (core) | 935 / 935 | id, name, lifetime orders, first/last order date, customer type equal | lifetime spend, pretax spend and tax are the reference × 100 (they sum `stg_orders` columns that hold cents) |
+| order_items (core) | 90,900 / 90,900 | ids, day, product name, supply cost per product equal | product price × 100; flags 1/0; `has_perishable_supply` always 0; `product_type` has no reference column |
+| 7 other models | — | fail loudly | each raises `converter: model <name>: …` in dbt (see Scope) |
+
+The generated tests pass: `not_null` on `stg_order_items.order_id` and, for both
+Aggregators, "group-by input is never NULL".
 
 Each known difference is checked twice: a reference expression that reproduces our
 column gives 0 rows both ways, and a naive same-name comparison differs.
@@ -56,7 +61,7 @@ python -m pytest                  # end-to-end tests are skipped without the ref
 python -m converter FLOWLINE_DEMO_JAFFLESHOP.xml --out out
 ```
 
-The converter exits 1 when any model could not be converted (the sample has 9), 0 with
+The converter exits 1 when any model could not be converted (the sample has 7), 0 with
 `--allow-unsupported`, and 2 on malformed XML or an output directory it did not create.
 
 ### Reference DuckDB (for the end-to-end tests)
@@ -78,7 +83,7 @@ This creates `reference/jaffle_shop.duckdb` (git-ignored): raw data in schema `r
 reference models in `main`. **The end-to-end tests write a schema `converted` into that
 database** (via `dbt build`); delete the file and rebuild to reset it.
 
-To build the converter's output yourself into the same schema (exits 1, because the 9
+To build the converter's output yourself into the same schema (exits 1, because the 7
 unsupported models fail loudly):
 
 ```
@@ -90,7 +95,8 @@ dbt build --project-dir out --profiles-dir reference
 
 - **Supported:** Source Qualifier (one associated source; outputs cast to the XML source
   types), Expression (no variable ports), Filter, Sorter (pass-through; `Distinct` →
-  `select distinct`), Joiner (all four join types), connector renames, several instances
+  `select distinct`), Joiner (all four join types), Aggregator (SUM, COUNT, MIN, MAX, also
+  inside expressions; group-by ports required), connector renames, several instances
   of one table, `source()` / `ref()` (a table written by exactly one mapping is a
   `ref()`), casts of the final select to the target types with a warning when a cast can
   lose data. Expression functions: IIF, ISNULL, UPPER, LTRIM/RTRIM, TRUNC, TO_CHAR,
@@ -108,17 +114,17 @@ dbt build --project-dir out --profiles-dir reference
 | Model | Mapping | Blocking constructs (errors in the report) |
 |---|---|---|
 | stg_locations | staging | Router `RTR_REGION`, Union `UN_REGIONS` |
-| customers | core | Aggregator |
-| orders | core | 2 Aggregators, the stateful variable port `CUSTOMER_ORDER_NUMBER` |
-| order_items | core | Aggregator |
-| customer_360 | enriched | 3 Aggregators, Router, Union, 26 ports that use variable ports |
-| order_financials | enriched | 2 Aggregators, Router, Union, 12 ports that use variable ports |
-| order_item_enriched | enriched | Aggregator, 6 ports that use variable ports |
-| product_daily_performance | enriched | 2 Aggregators, 3 ports that use variable ports |
-| store_daily_kpis | enriched | 3 Aggregators, Router, Union, 13 ports that use variable ports |
+| orders | core | the stateful variable port `CUSTOMER_ORDER_NUMBER` |
+| customer_360 | enriched | Router, Union, 26 ports that use variable ports |
+| order_financials | enriched | Router, Union, 12 ports that use variable ports |
+| order_item_enriched | enriched | 6 ports that use variable ports |
+| product_daily_performance | enriched | 3 ports that use variable ports |
+| store_daily_kpis | enriched | Router, Union, 13 ports that use variable ports |
 
 `DATE_DIFF` and the mapping parameter `$$RUN_DATE` (enriched mapping) are not
 supported either; they appear only inside variable-port expressions, which fail first.
+In the Aggregator: no group-by port, conditional aggregates `SUM(x, cond)`, nested
+aggregates, AVG and the other aggregate functions, variable ports (none in the sample).
 Also unsupported: Lookup, Update Strategy and other transformation types (none in the
 sample), SQL overrides and source filters (all empty in the sample), reusable
 transformations, workflows and sessions.
@@ -138,11 +144,16 @@ Ordered by likely impact on the converted models:
 4. **Error handling:** output-port default values apply only on transformation errors
    and are not translated (reported per transformation). Division by zero returns `inf`
    in DuckDB; Informatica's behaviour is unverified.
-5. **`||` with NULL operands:** DuckDB returns NULL; Informatica's behaviour is
+5. **Aggregator settings and edge cases:** the Integration Service can be configured
+   to treat NULLs as 0 in aggregates (a server setting, not in the export; the default,
+   NULL, is assumed). NULL group keys form no group in Informatica but one in SQL, and a
+   port that is neither group-by nor aggregate returns the last row in Informatica but
+   `any_value()` in SQL: both are checked by generated tests on the data, not emulated.
+6. **`||` with NULL operands:** DuckDB returns NULL; Informatica's behaviour is
    unverified (not used in the sample).
-6. **`ref()` matching by table name only:** the target's owner is not in the XML.
+7. **`ref()` matching by table name only:** the target's owner is not in the XML.
    Ambiguous matches are reported and fail the models that read them.
-7. **Reference mismatch:** the comparison relies on column maps in the test, because
+8. **Reference mismatch:** the comparison relies on column maps in the test, because
    the XML's logic differs from the reference project.
 
 ## Findings in the XML
@@ -157,8 +168,12 @@ Reproduced as they are; the end-to-end test asserts them as known differences.
 - **`IS_PERISHABLE`** is `IIF(PERISHABLE = 'Y' OR PERISHABLE = '1', 1, 0)`; the data holds
   true/false, so it is always 0 (the reference has 30 perishable supplies).
 - **Double division in core.** `EXP_ORDERS_CALC` divides `SUBTOTAL_CENTS` (already
-  dollars after the swap) by 100 again. Not converted yet (core `orders` needs an
-  Aggregator), so not observed in data.
+  dollars after the swap) by 100 again. Not converted yet (core `orders` needs a
+  variable port), so not observed in data.
+- **Join sides in core.** `JNR_CUSTOMERS_ORDERS` keeps all order aggregates and drops
+  customers without orders (customers are the master side of a Master Outer Join); the
+  reference keeps all customers. `JNR_ADD_SUPPLY_COST` keeps all supply aggregates and
+  drops items whose product has no supplies. Neither case occurs in the data.
 - **Order number (unverified reading).** In `EXP_CUSTOMER_ORDER_NUM`, `v_PREV_CUSTOMER_ID`
   is assigned `CUSTOMER_ID` before `v_ORDER_SEQUENCE` compares them, so the comparison
   would always be true and the sequence would never reset per customer. Not verified;
@@ -190,6 +205,10 @@ From [NOTES.md](NOTES.md), "Mistakes" and "Review of the draft docs".
   that sorted rows containing NULLs — all caught before commit.
 - **Unsourced claim.** I stated that Informatica raises a row error on division by zero
   without a source; now marked unverified.
+- **NULL group keys (the user's expectation, found by the user).** The Aggregator
+  fixture first expected NULL group keys to form one group, and my plan accepted it.
+  The Developer Transformation Guide says no group is created for them; the converter
+  now generates a test instead.
 - **Smaller ones.** A CRLF-line-ending artefact made all supply SKUs look missing from
   products (caught because it contradicted the join row counts); DuckDB checks were first
   attempted in a venv without duckdb (deferred instead of assumed); duckdb 2.0 removed
@@ -210,7 +229,7 @@ Work was done with a coding agent in blocks, each stopped for review:
    changes requested in review: exit code 1 on failed models, and reporting every
    unsupported construct on a path instead of the nearest one.
 5. Block C: anti-hard-coding test, end-to-end comparison.
-6. Tier 2 Joiner: planned SQL and fixture approved before coding.
+6. Tier 2 Joiner and Aggregator: planned SQL and fixtures approved before coding.
 7. Final: committed example output, this README, repository review.
 
 The git history on branch `tier1` has one commit per step (`git log --oneline`).
@@ -228,14 +247,13 @@ The git history on branch `tier1` has one commit per step (`git log --oneline`).
 
 Ordered by risk:
 
-1. **Aggregator.** Unlocks core `customers` and `order_items` and is needed by every
-   other failing mart. Risks: ports that are neither group-by nor aggregate ("last
-   row"), aggregate expressions over expressions, NULL groups, output precision.
-   Plan: show the SQL for a fixture first, as for the Joiner.
-2. **Variable ports.** Inline non-stateful ones in port order. Stateful ones (self- or
-   forward-referencing, like the order number) need window functions and a defined row
-   order, which a table does not have; decide per case or keep them unsupported.
-   Includes `DATE_DIFF` and `$$RUN_DATE` (parameter default).
-3. **Router and Union.** Router groups are not exclusive; the DEFAULT group takes rows
+1. **Variable ports.** The only blocker left in core `orders` and in two enriched marts.
+   Inline non-stateful ones in port order. Stateful ones (self- or forward-referencing,
+   like the order number) need window functions and a defined row order, which a table
+   does not have; decide per case or keep them unsupported. Includes `DATE_DIFF` and
+   `$$RUN_DATE` (parameter default).
+2. **Router and Union.** Router groups are not exclusive; the DEFAULT group takes rows
    for which no condition is true (NULL counts as false). Union maps ports through
    `FIELDDEPENDENCY`. Unlocks `stg_locations` and, with the above, the enriched marts.
+3. **Conditional aggregates** (`SUM(x, cond)`), not in the sample: verify the filter
+   semantics in the documentation, then `sum(case when cond then x end)`.

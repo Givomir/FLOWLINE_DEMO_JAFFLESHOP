@@ -13,8 +13,9 @@ def transformation(name, type_, *ports, **attributes):
     return Transformation(name, type_, tuple(ports), dict(attributes))
 
 
-def port(name, port_type="INPUT/OUTPUT", datatype="string", expression=None, default=None, precision=10, scale=0):
-    return Port(name, port_type, datatype, precision, scale, expression, default)
+def port(name, port_type="INPUT/OUTPUT", datatype="string", expression=None, default=None, precision=10, scale=0,
+         expression_type=None):
+    return Port(name, port_type, datatype, precision, scale, expression, default, expression_type)
 
 
 def source_instance(name, table_name, db="DB"):
