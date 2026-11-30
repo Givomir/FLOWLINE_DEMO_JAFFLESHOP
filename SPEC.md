@@ -213,7 +213,8 @@ Model names: lower-case target names. All models materialized as `table`.
 ## 8. Acceptance criteria
 
 - One command converts the sample export and writes the dbt project and the report.
-- All generated models compile and run on DuckDB.
+- All converted models compile and run on DuckDB; models with unsupported constructs
+  fail with the converter's error and nothing else.
 - Staging models and core marts match the reference through the column map, or every
   difference is asserted by a test and explained in the README.
 - Every unsupported construct appears in the report; on a connected path it also makes

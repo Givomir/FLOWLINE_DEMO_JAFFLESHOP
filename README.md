@@ -39,6 +39,11 @@ column gives 0 rows both ways, and a naive same-name comparison differs.
 Tested with Python 3.13, dbt-core 1.12.7, dbt-duckdb 1.11.1, duckdb 2.0.1, pytest 9.2.0
 (pinned in `requirements.txt`). Run everything from the repository root.
 
+On Windows without long path support, clone into a short path: one of dbt-core's
+dependencies installs files with very long names, and `pip install` fails with
+"No such file or directory" when the full path exceeds 260 characters (seen when
+reproducing from a deeply nested temporary directory).
+
 ```
 git clone https://github.com/Givomir/FLOWLINE_DEMO_JAFFLESHOP.git pwc-to-dbt-converter
 cd pwc-to-dbt-converter
@@ -72,6 +77,14 @@ python -m pytest                  # now includes the end-to-end tests (~35 s)
 This creates `reference/jaffle_shop.duckdb` (git-ignored): raw data in schema `raw`,
 reference models in `main`. **The end-to-end tests write a schema `converted` into that
 database** (via `dbt build`); delete the file and rebuild to reset it.
+
+To build the converter's output yourself into the same schema (exits 1, because the 9
+unsupported models fail loudly):
+
+```
+python -m converter FLOWLINE_DEMO_JAFFLESHOP.xml --out out --allow-unsupported
+dbt build --project-dir out --profiles-dir reference
+```
 
 ## Scope and assumptions
 

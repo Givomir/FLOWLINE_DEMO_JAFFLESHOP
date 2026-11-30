@@ -1,10 +1,21 @@
-# Profile for building the dbt-labs/jaffle-shop reference project on DuckDB.
-# Run dbt from this repository's root: the relative path resolves against the current
-# directory. Set JAFFLE_DUCKDB to use another file.
+# Profiles for DuckDB. Run dbt from this repository's root: the relative path resolves
+# against the current directory. Set JAFFLE_DUCKDB to use another file.
+
+# The dbt-labs/jaffle-shop reference project (raw data in schema raw, models in main).
 default:
   target: dev
   outputs:
     dev:
       type: duckdb
       path: "{{ env_var('JAFFLE_DUCKDB', 'reference/jaffle_shop.duckdb') }}"
+      threads: 4
+
+# The converter's output for the sample, built next to the reference in schema converted.
+flowline_demo_jaffleshop:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('JAFFLE_DUCKDB', 'reference/jaffle_shop.duckdb') }}"
+      schema: converted
       threads: 4

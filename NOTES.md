@@ -346,6 +346,40 @@ Decisions:
 - Result on the sample: `stg_supplies` converts and core `supplies` builds; every other
   failing model still needs an Aggregator (Tier 2) or Tier 3 constructs.
 
+## Final review (2026-11-30)
+
+Reviewed the repository as a reviewer would. Fixed (trivial):
+- The reference build needed an absolute `JAFFLE_DUCKDB` and Git Bash's `pwd -W`
+  (Windows only). The profile now defaults to `reference/jaffle_shop.duckdb`, relative to
+  the current directory (checked: dbt-duckdb resolves it against the current directory).
+- No documented way to build the generated project by hand: `reference/profiles.yml` now
+  also has the `flowline_demo_jaffleshop` profile (schema `converted`), and the README
+  gives the command.
+- CLAUDE.md commands used Windows-only venv paths.
+- SPEC section 8 said "all generated models compile and run", which contradicts the
+  deliberate loud failures.
+- README notes the Windows long-path limit (below).
+
+Reproduction check: a clean clone of `tier1` in a temporary directory, following the
+README. `pip install -r requirements.txt` **failed** with "No such file or directory":
+a dbt-core dependency (`metricflow_semantics`) installs files with very long names and
+the temporary path exceeded Windows' 260-character limit. Everything after the install
+was verified from the clean clone with this project's venv (same pinned
+requirements): reference build PASS=43, `reference/jaffle_shop.duckdb` created at the
+documented place, 235 tests passed including end-to-end.
+
+Not fixed (listed for the author):
+- `docs/agent_prompts.md` and `docs/agent_conversation.md` are linked from the README but
+  do not exist yet.
+- `requirements.txt` pins only the four top-level packages; transitive dependencies
+  (dbt-adapters, dbt-common, …) are not locked.
+- The Filter transformation is tested only on synthetic fixtures: the sample's only
+  Filter is in the enriched mapping, behind unsupported constructs.
+- The full install from a clean clone was not verified end to end on this machine
+  because of the path limit above.
+- `tests/test_emitter.py` reuses builders from `tests/test_transforms.py`
+  (test-to-test import).
+
 ## Risks (for the README)
 
 - Master/detail direction in outer joins; NULL keys in joins.
