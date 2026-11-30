@@ -133,6 +133,18 @@ So the guard is required.
   `FIELDDEPENDENCY`, `MAPPINGVARIABLE`, folder-level reusable transformations. An
   instance of a reusable transformation currently fails with "not defined".
 
+## Step 2: graph and references (2026-11-30)
+
+- `Graph` is generic (no transformation semantics): incoming/outgoing connectors per
+  field, predecessors, a stable topological order (ties keep document order), upstream
+  closure of an instance, connected/unconnected fields. Two connectors into one field or
+  a cycle raise `GraphError`. Joiner, Router and Union need nothing special here.
+- `ref()` matching is explicit and by exact name: a source definition becomes
+  `ref(<target>)` only when exactly one mapping writes a target of that name and no
+  other source definition (another database) has that name. Otherwise it is
+  `Unresolved` with an error in the report, and the models reading it will fail loudly.
+  The target's owner is not in the XML (only inside `Pre SQL` text), so it is not used.
+
 ## Risks (for the README)
 
 - Master/detail direction in outer joins; NULL keys in joins.
