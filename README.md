@@ -52,7 +52,6 @@ reproducing from a deeply nested temporary directory).
 ```
 git clone https://github.com/Givomir/FLOWLINE_DEMO_JAFFLESHOP.git pwc-to-dbt-converter
 cd pwc-to-dbt-converter
-git checkout tier1
 python -m venv .venv
 .venv\Scripts\activate            # Windows; elsewhere: source .venv/bin/activate
 pip install -r requirements.txt
@@ -188,9 +187,10 @@ From [NOTES.md](NOTES.md), "Mistakes" and "Review of the draft docs".
   Union, or that 2 of the 31 variable ports are in core; its section 7.3 comparison on
   "shared columns" could not work. Caught by a read-only script counting constructs per
   mapping and by reading the reference models next to the XML connectors.
-- **Operator precedence (found by the user).** I put `||` on the level of `+ -` and NOT
-  below comparisons, as in SQL, without checking the reference. The user checked the
-  PowerCenter 10.5 Transformation Language Reference ("Operator Precedence"). `NOT A = B`
+- **Operator precedence (found in review).** The agent put `||` on the level of `+ -`
+  and NOT below comparisons, as in SQL, without checking the reference. Review against
+  the PowerCenter 10.5 Transformation Language Reference ("Operator Precedence") found
+  it. `NOT A = B`
   had been translated as `not (A = B)` instead of `(NOT A) = B` (A = 2, B = 1 gives TRUE
   instead of FALSE). Fixed in the parser; the printer now parenthesises every non-atomic
   operand; a DuckDB test evaluates the case.
@@ -203,12 +203,13 @@ From [NOTES.md](NOTES.md), "Mistakes" and "Review of the draft docs".
   `pytest.raises(match=…)`, an off-by-one count of the sample's 200 expressions, a
   garbled assertion, a filler test, a wrong anti-hard-coding assertion, and a helper
   that sorted rows containing NULLs — all caught before commit.
-- **Unsourced claim.** I stated that Informatica raises a row error on division by zero
-  without a source; now marked unverified.
-- **NULL group keys (the user's expectation, found by the user).** The Aggregator
-  fixture first expected NULL group keys to form one group, and my plan accepted it.
-  The Developer Transformation Guide says no group is created for them; the converter
-  now generates a test instead.
+- **Unsourced claim.** The agent stated that Informatica raises a row error on division
+  by zero without a source; now marked unverified.
+- **NULL group keys (found in review against the documentation).** The Aggregator
+  fixture expected NULL group keys to form one group, and the agent's plan accepted it.
+  The Developer Transformation Guide ("Group By Ports") says no group is created for
+  them. The converter keeps SQL grouping and generates a test that the group-by inputs
+  are never NULL.
 - **Smaller ones.** A CRLF-line-ending artefact made all supply SKUs look missing from
   products (caught because it contradicted the join row counts); DuckDB checks were first
   attempted in a venv without duckdb (deferred instead of assumed); duckdb 2.0 removed
@@ -232,7 +233,7 @@ Work was done with a coding agent in blocks, each stopped for review:
 6. Tier 2 Joiner and Aggregator: planned SQL and fixtures approved before coding.
 7. Final: committed example output, this README, repository review.
 
-The git history on branch `tier1` has one commit per step (`git log --oneline`).
+The git history has one commit per step (`git log --oneline`).
 
 ### Human review and assistance
 
