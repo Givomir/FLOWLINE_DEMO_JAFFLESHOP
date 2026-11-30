@@ -21,9 +21,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from converter.report import Unsupported
 
-class ExpressionError(Exception):
-    """The expression cannot be parsed or translated."""
+
+class ExpressionError(Unsupported):
+    """The expression cannot be parsed."""
 
 
 @dataclass(frozen=True)

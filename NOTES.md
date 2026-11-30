@@ -160,6 +160,43 @@ So the guard is required.
 - No exponent notation in numbers (`1e5` fails loudly).
 - All 200 expressions and conditions in the sample parse.
 
+## Step 4: dialect and SQL printing (2026-11-30)
+
+- `Unsupported` (in `report.py`) is the one exception for "valid input we cannot
+  translate"; expression syntax errors subclass it.
+- **Kinds.** The translator tracks a kind per subexpression (number, string, date,
+  boolean, null). A comparison used as a port value is printed as
+  `cast(<cmp> as integer)` (Informatica TRUE = 1, NULL stays NULL); a number used as a
+  condition becomes `<x> <> 0`. Mixed kinds (`'a' + 1`, IIF branches of different
+  types) are unsupported rather than guessed. Parentheses follow SQL precedence; unary
+  minus is always parenthesised (so `- -x` can never print as a `--` comment).
+- **Tier 1 functions:** IIF (2 and 3 arguments), ISNULL, UPPER, LTRIM/RTRIM (1 argument),
+  TRUNC (1 argument; date or number by kind), TO_CHAR (date, literal format), TO_DATE
+  (string, literal format). Aggregates fail with "only valid in an Aggregator (Tier 2)";
+  DATE_DIFF, `$$` parameters, 2-argument TRUNC/LTRIM/RTRIM, TO_DATE without a format
+  (it would depend on the session's DateTime Format String) and anything else fail.
+- **`||`** is printed as `||` as SPEC section 5 says. **Unverified:** whether Informatica's
+  `||` treats NULL as an empty string; DuckDB's `||` returns NULL. Not used in the
+  sample.
+- **Types.** Oracle `varchar2/char/nvarchar2` → `varchar`; `number(p,s)` → `decimal(p,s)`;
+  `number` without precision (or > 38) is unsupported; `date`/`timestamp` → `timestamp`.
+  `lossy_cast` warns when a decimal loses scale or may overflow, for double/real into
+  decimal, for integers wider than the target, and for any type conversion into a
+  number or timestamp.
+- **Date formats:** YYYY, YY, MM, DD, HH24, MI, SS and the separators `- / : . , space`;
+  anything else (MON, HH, RR, AM) fails loudly.
+- **DuckDB checks (tests/test_duckdb_semantics.py), all verified on duckdb 2.0.1:**
+  - casting to `decimal(p,s)` rounds half away from zero, like Oracle storing into
+    NUMBER (0.5 → 1, -0.5 → -1, 2.5 → 3, -1.5 → -2), from double and from decimal;
+    overflow raises a conversion error (loud);
+  - integer `/ 100` is float division (42 / 100 = 0.42);
+  - `%y` puts 00–68 in 20xx and 69–99 in 19xx. **Assumed** to match Informatica `YY`
+    for the sample (2024–2025); Informatica's rule for other years is a risk;
+  - **surprise:** division by zero returns `inf` in DuckDB; Informatica raises a row
+    error. Pinned by a test as a known difference.
+- All 45 expressions in the staging mapping translate. In the marts only aggregates
+  (Tier 2) and DATE_DIFF (Tier 3) fail.
+
 ## Risks (for the README)
 
 - Master/detail direction in outer joins; NULL keys in joins.
@@ -167,7 +204,9 @@ So the guard is required.
 - Aggregator "last row" ports.
 - Port-level precision/scale not applied (high precision off; unverified semantics).
 - Two-digit year century in `TO_DATE(..., 'YY')`.
-- Division semantics.
+- Division by zero: `inf` in DuckDB, a row error in Informatica.
+- `||` with NULL operands (unverified Informatica semantics).
+- Operator precedence of `||` and of `=` vs `<` (our reading of the docs).
 - Input `ERROR(...)` defaults reject NULL rows in Informatica; we keep them and test.
 - Reference project mismatch, in structure and in logic.
 
