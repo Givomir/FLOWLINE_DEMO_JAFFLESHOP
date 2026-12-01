@@ -89,7 +89,9 @@ class _Context:
         if isinstance(resolved, Ref):
             return f"{{{{ ref('{resolved.target.lower()}') }}}}"
         if isinstance(resolved, Source):
-            return f"{{{{ source('{(resolved.owner or '').lower()}', '{resolved.table.lower()}') }}}}"
+            if not resolved.owner:
+                raise Unsupported(f"source definition {resolved.table} has no OWNERNAME; cannot name the dbt source")
+            return f"{{{{ source('{resolved.owner.lower()}', '{resolved.table.lower()}') }}}}"
         raise Unsupported(resolved.reason)
 
     def column(self, instance: str, port: str) -> str:

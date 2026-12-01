@@ -4,7 +4,7 @@ import pytest
 
 from converter.emitter import OutputError, project_name, write_project
 from converter.transforms import convert_folder
-from tests.test_transforms import DIRECT, build, with_exp
+from tests.test_transforms import DIRECT, TGT, build, with_exp
 
 
 def write(tmp_path, f, out="out"):
@@ -93,3 +93,48 @@ def test_singular_tests_are_written_and_replaced_on_rerun(tmp_path):
     (out / "tests" / "stale.sql").write_text("select 1")
     write(tmp_path, agg_folder())
     assert not (out / "tests" / "stale.sql").exists()
+
+
+def test_sources_yml_skips_sources_without_owner(tmp_path):
+    from tests.builders import table
+
+    ownerless = table("SRC_T", ("ID", "varchar2", 10, 0), ("AMT", "number(p,s)", 12, 2),
+                      ("NAME", "varchar2", 20, 0), owner=None, db="DB")
+    out = write(tmp_path, build(connectors=DIRECT, sources=(ownerless,)))
+    sources = (out / "models" / "sources.yml").read_text()
+    assert "src_t" not in sources and "default" not in sources
+
+
+def renamed_mapping(f, name):
+    from tests.builders import folder, mapping
+
+    m = f.mappings["m"]
+    return folder(f.sources.values(), f.targets.values(),
+                  [mapping(name, m.transformations.values(), m.instances.values(), m.connectors)])
+
+
+@pytest.mark.parametrize("name", ["../escape", "a/b", r"a\b", "C:evil", "m..x"])
+def test_unsafe_mapping_names_are_rejected_before_writing(tmp_path, name):
+    f = renamed_mapping(build(connectors=DIRECT), name)
+    with pytest.raises(OutputError, match="unsafe output names"):
+        write(tmp_path, f)
+    assert not (tmp_path / "out").exists()
+    assert not (tmp_path / "escape").exists()
+
+
+def test_unsafe_target_name_is_rejected(tmp_path):
+    from tests.builders import connect, table
+
+    evil = table("A/B", ("KEY", "varchar2", 10, 0))
+    f = build(connectors=[connect("SQ_SRC.ID", "A/B.KEY")], targets=(evil,))
+    with pytest.raises(OutputError, match="unsafe output names"):
+        write(tmp_path, f)
+
+
+def test_names_that_collide_after_lower_casing_are_rejected(tmp_path):
+    from tests.builders import table
+
+    twin = table("Tgt_T", ("KEY", "varchar2", 10, 0))
+    f = build(connectors=DIRECT, targets=(TGT, twin))
+    with pytest.raises(OutputError, match="collide"):
+        write(tmp_path, f)

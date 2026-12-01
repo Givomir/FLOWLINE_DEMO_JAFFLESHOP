@@ -15,7 +15,7 @@ built with dbt and compared with the `dbt-labs/jaffle-shop` reference.
 The generated output for the sample is committed in [examples/output/](examples/output/)
 (models and [conversion_report.md](examples/output/conversion_report.md)).
 
-### Results (latest run: 269 tests passed)
+### Results (latest run: 286 tests passed)
 
 Comparison: row counts plus `EXCEPT ALL` in both directions, built into schema
 `converted` of the reference DuckDB (`tests/test_end_to_end.py`).
@@ -60,8 +60,11 @@ python -m pytest                  # end-to-end tests are skipped without the ref
 python -m converter FLOWLINE_DEMO_JAFFLESHOP.xml --out out
 ```
 
-The converter exits 1 when any model could not be converted (the sample has 7), 0 with
-`--allow-unsupported`, and 2 on malformed XML or an output directory it did not create.
+The converter exits 1 when any model could not be converted (the sample has 7) or there
+are folder-level errors such as an ambiguous `ref()`, 0 with `--allow-unsupported`, and 2
+on malformed XML, unsafe output names (path separators, `..`, `:`, or names that collide
+after lower-casing) or an output directory it did not create. A source definition without
+`OWNERNAME` fails the models that read it.
 
 ### Reference DuckDB (for the end-to-end tests)
 
@@ -210,6 +213,16 @@ From [NOTES.md](NOTES.md), "Mistakes" and "Review of the draft docs".
   The Developer Transformation Guide ("Group By Ports") says no group is created for
   them. The converter keeps SQL grouping and generates a test that the group-by inputs
   are never NULL.
+- **Unary minus (found by an independent AI code review of the submitted snapshot,
+  commit `5e00fa0`; not by the agent or by me).** The translator printed a unary
+  operator without parenthesising a non-atomic operand: `-(A+B)` became `(-a + b)`.
+  Reproduced in DuckDB: with A = 2, B = 3 it gave 1 instead of -5, and `-(A-B)*2` gave
+  -10 instead of 2. The agent's earlier precedence fix had parenthesised binary
+  operands but not this one. Fixed with regression tests evaluated in DuckDB; the sample
+  has no unary minus, so the generated models did not change. The same review led to
+  three smaller fixes: a source without `OWNERNAME` now fails the models that read it
+  (it produced `source('', …)`), folder-level errors now make the exit code 1, and
+  unsafe or colliding output names are refused.
 - **Smaller ones.** A CRLF-line-ending artefact made all supply SKUs look missing from
   products (caught because it contradicted the join row counts); DuckDB checks were first
   attempted in a venv without duckdb (deferred instead of assumed); duckdb 2.0 removed

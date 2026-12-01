@@ -1,7 +1,8 @@
 """Command line: python -m converter <export.xml> --out <dir> [--allow-unsupported].
 
-Exit codes: 0 all models converted (or --allow-unsupported); 1 some models could not be
-converted; 2 malformed XML, invalid mapping graph or unsafe output directory.
+Exit codes: 0 all models converted and no folder-level errors (or --allow-unsupported);
+1 some models could not be converted or there are folder-level errors (e.g. an ambiguous
+ref()); 2 malformed XML, invalid mapping graph, unsafe output names or directory.
 """
 
 from __future__ import annotations
@@ -34,6 +35,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 2
     failed = sum(m.failed for m in models)
+    folder_errors = sum(i.severity == "error" for i in issues)
     print(f"Wrote {len(models)} models to {args.out} ({len(models) - failed} converted, {failed} failed).")
+    if folder_errors:
+        print(f"{folder_errors} folder-level error(s); see the report.")
     print(f"Report: {args.out / 'conversion_report.md'}")
-    return 1 if failed and not args.allow_unsupported else 0
+    return 1 if (failed or folder_errors) and not args.allow_unsupported else 0

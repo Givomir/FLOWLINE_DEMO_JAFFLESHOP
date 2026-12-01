@@ -360,3 +360,12 @@ def test_sample_stg_locations_reports_union_and_router():
     m = next(x for x in models if x.name == "stg_locations")
     locations = {i.location for i in m.issues if i.severity == "error"}
     assert {"UN_REGIONS", "RTR_REGION"} <= locations
+
+
+def test_source_without_owner_fails_the_models_that_read_it():
+    ownerless = table("SRC_T", ("ID", "varchar2", 10, 0), ("AMT", "number(p,s)", 12, 2),
+                      ("NAME", "varchar2", 20, 0), owner=None, db="DB")
+    m = model(build(connectors=DIRECT, sources=(ownerless,)))
+    assert m.failed
+    assert any("OWNERNAME" in e for e in messages(m, "error"))
+    assert "source(''" not in m.sql

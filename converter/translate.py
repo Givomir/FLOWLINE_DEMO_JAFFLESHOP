@@ -114,7 +114,7 @@ class _Translator:
             return _Sql(f"not {_wrap(self.condition(node.operand))}", "boolean", atomic=False)
         operand = self.value(node.operand)
         _expect(operand, {"number"}, f"unary {node.op}")
-        return _Sql(f"({node.op}{operand.text})", "number")
+        return _Sql(f"({node.op}{_wrap(operand)})", "number")
 
     def binary(self, node: Binary) -> _Sql:
         op = node.op

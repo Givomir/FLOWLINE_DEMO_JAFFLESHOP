@@ -211,3 +211,8 @@ def test_has_aggregate():
     assert has_aggregate(parse_expression("IIF(G = 'x', SUM(N), 0)"))
     assert has_aggregate(parse_expression("count(*)"))
     assert not has_aggregate(parse_expression("UPPER(G) || 'x'"))
+
+
+def test_unary_minus_wraps_a_non_atomic_operand():
+    assert v("-(N + M)") == ("(-(t.n + t.m))", "number")
+    assert v("- -N") == ("(-(-t.n))", "number")

@@ -1,4 +1,4 @@
-# NOTES
+  # NOTES
 
 Decisions, findings and mistakes, in order. This file feeds the README.
 
@@ -435,6 +435,27 @@ Findings in the XML (no effect on this data, so not visible in the comparison):
   supplies but no items would produce a row with NULL item columns. Every product has
   supplies and is ordered here.
 
+## Fixes after an independent code review (2026-12-01)
+
+An independent AI code review of the submitted snapshot (commit `5e00fa0`) found the
+defects below. Each was fixed with tests written first and seen failing. No new
+transformations were added. `examples/output` did not change when regenerated (checked
+with `git diff`), and the full suite including end-to-end passed: 286 tests.
+
+- **Unary minus/plus** printed a non-atomic operand without parentheses (see Mistakes).
+  `_Translator.unary` now uses `_wrap(operand)`. Regression tests evaluated in DuckDB
+  (A = 2, B = 3): `-(A+B)` = -5, `-(A-B)*2` = 2, `-(A*B)` = -6, `+(A+B)` = 5,
+  `- -A` = 2, `-(-(A+B))` = 5.
+- **Missing `OWNERNAME`**: the SQL used `source('', …)` while `sources.yml` named the
+  source `default`. A source definition without an owner is now an explicit error for
+  the models that read it, and `sources.yml` leaves it out.
+- **Exit code**: the CLI exited 1 only for failed models; folder-level errors (such as
+  an ambiguous `ref()`) now also give exit code 1 (0 with `--allow-unsupported`).
+- **Output paths**: mapping, model and test names become paths. Names containing `/`,
+  `\`, `:` (a Windows drive prefix) or `..`, and names that collide after lower-casing
+  (as on a case-insensitive file system), are refused with exit code 2 before anything
+  in the output directory is deleted or written.
+
 ## Risks (for the README)
 
 - Master/detail direction in outer joins; NULL keys in joins.
@@ -496,3 +517,11 @@ Findings in the XML (no effect on this data, so not visible in the comparison):
 - (Claude, step 8) In the chat I first read core `supplies` as a failed model; it had
   converted and was only skipped by dbt because its upstream `stg_supplies` failed.
   Found by compiling it on its own, which succeeded.
+- (Claude, steps 4 and the precedence fix; found by an independent AI code review of the
+  submitted snapshot, commit `5e00fa0`, not by the agent or the user) Unary minus/plus
+  did not parenthesise a non-atomic operand: `_Translator.unary` used `operand.text`
+  instead of `_wrap(operand)`, so `-(A+B)` printed as `(-a + b)`. Reproduced in DuckDB:
+  with A = 2, B = 3, `-(A+B)` gave 1 instead of -5 and `-(A-B)*2` gave -10 instead of 2.
+  The precedence fix had made every binary operand parenthesised but left this case, and
+  its note only checked that `- -x` cannot become a `--` comment. The sample has no unary
+  minus, so no generated model was affected.

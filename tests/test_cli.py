@@ -57,3 +57,22 @@ def test_runs_as_a_module(tmp_path):
     )
     assert result.returncode == 1, result.stderr
     assert (tmp_path / "out" / "conversion_report.md").exists()
+
+
+MINIMAL = ROOT / "tests" / "fixtures" / "minimal.xml"
+
+
+def test_folder_level_errors_make_the_exit_code_1(tmp_path, monkeypatch):
+    import converter.cli as cli
+    from converter.report import Issue
+
+    assert main([str(MINIMAL), "--out", str(tmp_path / "a")]) == 0  # converts fully, no issues
+    real = cli.convert_folder
+
+    def with_folder_error(folder):
+        models, issues = real(folder)
+        return models, [*issues, Issue("error", "source DB.X", "ambiguous reference")]
+
+    monkeypatch.setattr(cli, "convert_folder", with_folder_error)
+    assert main([str(MINIMAL), "--out", str(tmp_path / "b")]) == 1
+    assert main([str(MINIMAL), "--out", str(tmp_path / "c"), "--allow-unsupported"]) == 0

@@ -27,6 +27,7 @@ def project_name(folder_name: str) -> str:
 
 def write_project(folder: Folder, models: list[Model], issues: list[Issue], out_dir: Path, source_name: str) -> None:
     out_dir = Path(out_dir)
+    _check_output_names(models)  # before anything is deleted or written
     _prepare(out_dir)
     name = project_name(folder.name)
     (out_dir / "dbt_project.yml").write_text(
@@ -64,6 +65,32 @@ def write_project(folder: Folder, models: list[Model], issues: list[Issue], out_
     (out_dir / "conversion_report.md").write_text(_report(folder, models, issues, source_name), encoding="utf-8")
 
 
+def _check_output_names(models: list[Model]) -> None:
+    """Mapping, model and test names become paths: refuse separators, '..', ':' and collisions.
+
+    Collisions are checked after lower-casing, as on a case-insensitive file system.
+    """
+    problems = []
+    for m in models:
+        for part in (m.mapping, m.name, *(name for name, _ in m.singular_tests)):
+            if any(s in part for s in ("/", "\\", ":")) or ".." in part:
+                problems.append(f"{part!r} (mapping {m.mapping}, target {m.target})")
+    seen: dict[str, str] = {}
+    mappings: dict[str, str] = {}
+    for m in models:
+        owner = mappings.setdefault(m.mapping.lower(), m.mapping)
+        if owner != m.mapping:
+            problems.append(f"mappings {owner} and {m.mapping} collide after lower-casing")
+        files = [f"models/{m.mapping.lower()}/{m.name}.sql", *(f"tests/{name}.sql" for name, _ in m.singular_tests)]
+        for path in files:
+            source = f"{m.mapping}/{m.target}"
+            if path.lower() in seen and seen[path.lower()] != source:
+                problems.append(f"{path} for {source} and {seen[path.lower()]} collide after lower-casing")
+            seen.setdefault(path.lower(), source)
+    if problems:
+        raise OutputError("unsafe output names: " + "; ".join(dict.fromkeys(problems)))
+
+
 def _prepare(out_dir: Path) -> None:
     """Create the directory, or clear the output of an earlier run. Never touch other files."""
     if out_dir.exists() and any(out_dir.iterdir()):
@@ -83,8 +110,8 @@ def _sources_yml(folder: Folder) -> str:
     tables, _ = resolve_tables(folder)
     by_owner: dict[str, set[str]] = defaultdict(set)
     for resolved in tables.values():
-        if isinstance(resolved, Source):
-            by_owner[(resolved.owner or "default").lower()].add(resolved.table.lower())
+        if isinstance(resolved, Source) and resolved.owner:  # no owner: the reading models fail instead
+            by_owner[resolved.owner.lower()].add(resolved.table.lower())
     lines = ["version: 2", "", "sources:"]
     for owner in sorted(by_owner):
         lines += [f"  - name: {owner}", f"    schema: {owner}", "    tables:"]

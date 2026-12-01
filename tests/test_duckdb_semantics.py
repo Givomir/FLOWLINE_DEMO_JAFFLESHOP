@@ -96,3 +96,20 @@ def test_sample_day_round_trip_equals_day_truncation(con):
     sql = translate("TO_DATE(TO_CHAR(T, 'DD-MM-YY'), 'DD-MM-YY')", {"T": ("t", "date/time")})
     got = scalar(con, f"select {sql} from (select timestamp '2025-03-07 18:46:00' as t)")
     assert got == dt.datetime(2025, 3, 7)
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # Regression (independent code review): unary minus/plus must keep its operand together.
+        ("-(A + B)", -5),
+        ("-(A - B) * 2", 2),
+        ("-(A * B)", -6),
+        ("+(A + B)", 5),
+        ("- -A", 2),
+        ("-(-(A + B))", 5),
+    ],
+)
+def test_unary_operators_keep_their_operand_together(con, text, expected):
+    sql = translate(text, {"A": ("a", "integer"), "B": ("b", "integer")})
+    assert scalar(con, f"select {sql} from (select 2::integer as a, 3::integer as b)") == expected
